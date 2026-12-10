@@ -401,11 +401,14 @@ def shp_exportieren(mem, pfad, crs):
         f"  Export SHP: {pfad} (mem valid={mem.isValid()} "
         f"features={mem.featureCount()} wkb={mem.wkbType()} crs={mem.crs().authid() if mem.crs() else '?'})"
     )
-    # QGIS 3.44: dokumentierter Weg mit echtem SaveVectorOptions-Objekt
+    # QGIS 3.44: dokumentierter Weg mit echtem SaveVectorOptions-Objekt.
+    # WICHTIG: destCRS = Layer-eigenes CRS, damit NICHT reprojiziert wird
+    # ("harte Gruppe": nur dx/dy-Verschiebung, keine Koordinatenveraenderung).
+    dest_crs = mem.crs() if (mem.crs() and mem.crs().isValid()) else crs
     options = QgsVectorFileWriter.SaveVectorOptions()
     options.driverName = "ESRI Shapefile"
     options.fileEncoding = "UTF-8"
-    options.destCRS = crs
+    options.destCRS = dest_crs
     if _CREATE_OR_OVERWRITE is not None:
         options.actionOnExistingFile = _CREATE_OR_OVERWRITE
     fehler, meldung = QgsVectorFileWriter.writeAsVectorFormatV3(
@@ -471,30 +474,39 @@ def berechne_layout_nebeneinander(profile, zellen, reihen, spalten, luecke_m=Non
     mittel_breite = sum(breite) / len(breite)
     if luecke_m is None:
         luecke = max(0.5, 0.10 * mittel_breite)  # horizontal: 10 % mittlere Breite, mind. 0,5 m
-        luecke_y = 0.0                            # vertikal: Zeilen stapeln direkt
+        luecke_y = 0.1                            # vertikal: kleiner Abstand, keine Ueberlappung
     else:
         luecke = float(luecke_m)
         luecke_y = float(luecke_m)
     log(f"Layout-Regeln: luecke_x={luecke:.3f} m, luecke_y={luecke_y:.3f} m")
 
-    oberkante = max(e.yMaximum() for e in referenzen)
     ergebnis = []
+    oberkante = None  # wird pro Zeile aus dem ERSTEN Profil der Zeile gesetzt (NHN)
     for r in range(reihen):
+        row_idx = [zellen[r * spalten + c] for c in range(spalten)]
+        row_refs = [referenzen[i] for i in row_idx if i is not None]
+        if not row_refs:
+            for _ in range(spalten):
+                ergebnis.append(None)
+            continue
+        if oberkante is None:
+            oberkante = row_refs[0].yMaximum()  # NHN des ersten Profils der Zeile
         zeilen_hoehe = 0.0
         cursor_x = 0.0
         for c in range(spalten):
-            idx = zellen[r * spalten + c]
+            idx = row_idx[c]
             if idx is None:
                 ergebnis.append(None)
                 continue
             e = ausdehnungen[idx]
             ref = referenzen[idx]
             dx = cursor_x - e.xMinimum()
-            dy = oberkante - ref.yMaximum()  # gleiche Hoehe ueber Raster-Referenz
+            dy = oberkante - ref.yMaximum()  # gleiche Hoehe (NHN) ueber Raster-Referenz
             ergebnis.append((profile[idx], dx, dy))
             cursor_x += e.width() + luecke
-            zeilen_hoehe = max(zeilen_hoehe, ref.height())
-        oberkante -= zeilen_hoehe + luecke_y
+            # volle Ausdehnung inkl. Beschriftungen -> keine Ueberlappung der Zeilen
+            zeilen_hoehe = max(zeilen_hoehe, e.height())
+        oberkante = oberkante - zeilen_hoehe - luecke_y
     return ergebnis
 
 
@@ -539,6 +551,8 @@ def tafel_exportieren(profil_zuordnungen, zielordner, spiegeln=None, x_null=None
             log(f"  geschrieben: {shp_pfad}")
             vl = QgsVectorLayer(shp_pfad, mem.name(), "ogr")
             if vl.isValid():
+                ev = vl.extent()
+                log(f"    Vektor-Extent nach dx/dy: ({ev.xMinimum():.3f}, {ev.yMinimum():.3f}, {ev.xMaximum():.3f}, {ev.yMaximum():.3f})")
                 out.addMapLayer(vl, False)
                 gruppe.addLayer(vl)
 
@@ -554,7 +568,7 @@ def tafel_exportieren(profil_zuordnungen, zielordner, spiegeln=None, x_null=None
             )
             guard_ziel_vs_quelle(vrt_pfad, profil.quell_pfade())
             vrt_schreiben(vrt_pfad, profil.raster, ulx, pw, uly, ph)
-            log(f"  geschrieben: {vrt_pfad}")
+            log(f"  geschrieben: {vrt_pfad} (GeoTransform: {ulx:.3f}, {pw:.6f}, 0, {uly:.3f}, 0, {ph:.6f})")
             rl = QgsRasterLayer(vrt_pfad, profil.name, "gdal")
             if rl.isValid():
                 out.addMapLayer(rl, False)
