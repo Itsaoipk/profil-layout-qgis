@@ -25,6 +25,14 @@ from qgis.core import (
 EPSG = "EPSG:25832"
 SHP_SIDECARS = (".shp", ".shx", ".dbf", ".prj", ".cpg", ".qml", ".qix")
 
+# QGIS 3.44 (Qt6): Enum ist scoped (QgsVectorLayerExporter.ExportError.Success),
+# der alte Direktzugriff QgsVectorLayerExporter.Success existiert nicht mehr.
+_EXPORT_SUCCESS = getattr(
+    getattr(QgsVectorLayerExporter, "ExportError", QgsVectorLayerExporter),
+    "Success",
+    0,
+)
+
 try:
     from osgeo import gdal
 except ImportError:
@@ -175,7 +183,7 @@ def shp_exportieren(mem, pfad, crs):
     fehler, meldung = QgsVectorLayerExporter.exportLayer(
         mem, pfad, "ogr", crs, False
     )
-    if fehler != QgsVectorLayerExporter.Success:
+    if fehler != _EXPORT_SUCCESS:
         raise Exception(f"Shapefile-Export fehlgeschlagen ({fehler}): {meldung}")
     with open(basis + ".cpg", "w", encoding="utf-8") as fh:
         fh.write("UTF-8")
