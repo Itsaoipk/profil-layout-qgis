@@ -1,0 +1,15 @@
+[general]
+name=ProfilTafellayout
+description=Kombiniert mehrere Profil-Projekte (.qgz) zu einer Auswertungs-Tafel: Modus "Nebeneinander" (frei waehlbares Grid, Profile nur verschoben) oder "Kreuzschnitt" (zwei Profile, Schnittpunkt E, optionale Spiegelung). Originale werden nie veraendert; Ausgabe als neue *_layout.* Dateien + Tafel.qgz im Zielordner.
+version=0.1.0
+qgisMinimumVersion=3.44
+author=Itsaoipk
+email=itsaoipk@example.com
+about=Legt mehrere Grabungsprofile (.qgz, EPSG:25832, X = Meter ab Profilanfang, Y = Hoehe m NHN) nebeneinander in einem Grid oder als Kreuzschnitt auf eine Tafel. Profile werden ausschliesslich verschoben bzw. gespiegelt, nie gedreht. Alle Originaldateien bleiben byte-identisch; die Tafel wird als neue Shapefiles, neue VRTs und eine Tafel.qgz im gewaehlten Zielordner geschrieben.
+tracker=https://github.com/Itsaoipk/profil-layout-qgis/issues
+repoUrl=https://github.com/Itsaoipk/profil-layout-qgis
+tags=profil,tafel,layout,kreuzschnitt,nebeneinander,grabung
+category=Vector
+icon=icon.svg
+experimental=True
+deprecated=False

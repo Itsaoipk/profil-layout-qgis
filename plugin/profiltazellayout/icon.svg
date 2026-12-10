@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <rect x="1" y="1" width="30" height="30" rx="4" fill="#f5efe0" stroke="#6b4f2a" stroke-width="1.5"/>
+  <line x1="5" y1="26" x2="27" y2="26" stroke="#222" stroke-width="1.2"/>
+  <line x1="5" y1="26" x2="5" y2="7" stroke="#222" stroke-width="1.2"/>
+  <polyline points="7,24 11,18 15,20 19,12 24,14" fill="none" stroke="#8a2f2f" stroke-width="1.6"/>
+  <line x1="16" y1="26" x2="16" y2="6" stroke="#2f5d8a" stroke-width="1" stroke-dasharray="2,2"/>
+</svg>
