@@ -144,10 +144,26 @@ def gdal_raster_info(raster_pfad):
     return info
 
 
+def _rect_gueltig(e):
+    """Robuste Pruefung: Ausdehnung nutzbar, wenn sie Ausdehnung hat ODER nicht
+    null ist (isNull-Semantik hat sich zwischen QGIS-Versionen geaendert)."""
+    if e is None:
+        return False
+    try:
+        if e.width() > 0.0 or e.height() > 0.0:
+            return True
+    except AttributeError:
+        pass
+    try:
+        return not e.isNull()
+    except AttributeError:
+        return True
+
+
 def _layer_extent(layer):
     """Extent des Layers; Fallback: Ausdehnung aus den Feature-Geometrien."""
     e = layer.extent()
-    if e is not None and not e.isNull():
+    if _rect_gueltig(e):
         return e
     rect = None
     for f in layer.getFeatures():
@@ -204,20 +220,35 @@ class ProfilQuelle:
         return pfade
 
     def ausdehnung(self):
+        log(f"ausdehnung '{self.name}':")
         rect = None
         for layer in self.vektor_layer:
+            e0 = layer.extent()
             e = _layer_extent(layer)
-            if e is not None and not e.isNull():
+            log(
+                f"  Vektor '{layer.name()}': extent="
+                f"({e0.xMinimum():.3f}, {e0.yMinimum():.3f}, {e0.xMaximum():.3f}, {e0.yMaximum():.3f}) "
+                f"isNull={e0.isNull()} gueltig={_rect_gueltig(e)}"
+            )
+            if _rect_gueltig(e):
                 rect = e if rect is None else rect.combineExtentWith(e)
         if self.raster_layer is not None:
             e = self.raster_layer.extent()
-            if e is not None and not e.isNull():
+            log(
+                f"  Raster '{self.raster_layer.name()}': extent="
+                f"({e.xMinimum():.3f}, {e.yMinimum():.3f}, {e.xMaximum():.3f}, {e.yMaximum():.3f}) "
+                f"isNull={e.isNull()}"
+            )
+            if _rect_gueltig(e):
                 rect = e if rect is None else rect.combineExtentWith(e)
         if self.raster:
             ulx, pw, _rx, uly, _ry, ph = self.raster["geotransform"]
             w, h = self.raster["breite"], self.raster["hoehe"]
             r = QgsRectangle(ulx, uly + h * ph, ulx + w * pw, uly)
             rect = r if rect is None else rect.combineExtentWith(r)
+        if rect is not None:
+            log(f"  -> Ausdehnung: ({rect.xMinimum():.3f}, {rect.yMinimum():.3f}, "
+                f"{rect.xMaximum():.3f}, {rect.yMaximum():.3f})")
         if rect is None:
             details = "; ".join(
                 f"'{l.name()}' (valid={l.isValid()}, extent_null={l.extent().isNull()})"
