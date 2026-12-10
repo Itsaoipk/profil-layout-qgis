@@ -18,7 +18,8 @@ from qgis.PyQt.QtGui import QTransform
 from qgis.core import (
     QgsProject, QgsVectorLayer, QgsRasterLayer, QgsMemoryProviderUtils,
     QgsFeature, QgsGeometry, QgsCoordinateReferenceSystem, QgsRectangle,
-    QgsVectorLayerExporter, QgsWkbTypes,
+    QgsVectorLayerExporter, QgsWkbTypes, QgsVectorFileWriter,
+    QgsCoordinateTransformContext,
     QgsFields, QgsField, QgsPointXY,
 )
 
@@ -51,6 +52,23 @@ _EXPORT_SUCCESS = getattr(
     "Success",
     0,
 )
+# QGIS 3.44: writeAsVectorFormatV3 liefert (WriterError, str); Enums scoped.
+_WRITER_NO_ERROR = getattr(
+    getattr(QgsVectorFileWriter, "WriterError", QgsVectorFileWriter),
+    "NoError",
+    0,
+)
+_CREATE_OR_OVERWRITE = getattr(
+    getattr(QgsVectorFileWriter, "ActionOnExistingFile", None),
+    "CreateOrOverwriteFile",
+    getattr(QgsVectorFileWriter, "CreateOrOverwriteFile", None),
+)
+
+
+def _dateiname_sauber(name):
+    for ch in '<>:"/\\|?*':
+        name = name.replace(ch, "_")
+    return name.strip() or "layer"
 
 try:
     from osgeo import gdal
@@ -327,10 +345,21 @@ def shp_exportieren(mem, pfad, crs):
         sidecar = basis + ext
         if os.path.exists(sidecar):
             os.remove(sidecar)
-    fehler, meldung = QgsVectorLayerExporter.exportLayer(
-        mem, pfad, "ogr", crs, False
+    log(
+        f"  Export SHP: {pfad} (mem valid={mem.isValid()} "
+        f"features={mem.featureCount()} wkb={mem.wkbType()} crs={mem.crs().authid() if mem.crs() else '?'})"
     )
-    if fehler != _EXPORT_SUCCESS:
+    # QGIS 3.44: dokumentierter Weg mit echtem SaveVectorOptions-Objekt
+    options = QgsVectorFileWriter.SaveVectorOptions()
+    options.driverName = "ESRI Shapefile"
+    options.fileEncoding = "UTF-8"
+    options.destCRS = crs
+    if _CREATE_OR_OVERWRITE is not None:
+        options.actionOnExistingFile = _CREATE_OR_OVERWRITE
+    fehler, meldung = QgsVectorFileWriter.writeAsVectorFormatV3(
+        mem, pfad, QgsCoordinateTransformContext(), options
+    )[:2]
+    if fehler != _WRITER_NO_ERROR:
         raise Exception(f"Shapefile-Export fehlgeschlagen ({fehler}): {meldung}")
     with open(basis + ".cpg", "w", encoding="utf-8") as fh:
         fh.write("UTF-8")
@@ -446,7 +475,8 @@ def tafel_exportieren(profil_zuordnungen, zielordner, spiegeln=None, x_null=None
 
         for mem in profil.memory_kopien(dx=dx, dy=dy, spiegeln_x=spiegeln_x):
             shp_pfad = os.path.join(
-                zielordner, f"{profil.name}_layout.shp"
+                zielordner,
+                f"{profil.name}_{_dateiname_sauber(mem.name())}_layout.shp",
             )
             guard_ziel_vs_quelle(shp_pfad, profil.quell_pfade())
             shp_exportieren(mem, shp_pfad, crs)
