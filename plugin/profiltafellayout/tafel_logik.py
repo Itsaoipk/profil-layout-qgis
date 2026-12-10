@@ -298,6 +298,22 @@ class ProfilQuelle:
             )
         return rect
 
+    def referenz_ausdehnung(self):
+        """Referenz fuer die Hoehen-Ausrichtung: bevorzugt das Raster (Orthobild)
+        per gdal-Geotransform, dann Rasterlayer-Extent, sonst Gesamtausdehnung.
+        (Achsenbeschriftungen/Koordinatenraster duerfen die Ausrichtung nicht verziehen.)"""
+        if self.raster:
+            ulx, pw, _rx, uly, _ry, ph = self.raster["geotransform"]
+            w, h = self.raster["breite"], self.raster["hoehe"]
+            r = QgsRectangle(ulx, uly + h * ph, ulx + w * pw, uly)
+            if _rect_gueltig(r):
+                return r
+        if self.raster_layer is not None:
+            e = self.raster_layer.extent()
+            if _rect_gueltig(e):
+                return e
+        return self.ausdehnung()
+
     def profil_linie(self):
         """Erste verfuegbare Linien-Geometrie aller Vektorlayer (fuer E-Auto)."""
         for layer in self.vektor_layer:
@@ -337,6 +353,24 @@ class ProfilQuelle:
             mem.dataProvider().addFeatures(feats)
             mem.updateExtents()
             yield mem
+
+
+def _style_uebernehmen(clone, export_basis):
+    """ Uebernimmt den Layer-Style (.qml) in die exportierte Datei:
+    zuerst .qml-Sidecar neben der Quelle, sonst im Projekt eingebetteten Style exportieren."""
+    import shutil
+    src = clone.source().split("|")[0]
+    if src.lower().endswith(".shp"):
+        qml_src = os.path.splitext(src)[0] + ".qml"
+        if os.path.exists(qml_src):
+            shutil.copyfile(qml_src, export_basis + ".qml")
+            log(f"  Style kopiert: {qml_src} -> {export_basis}.qml")
+            return
+    try:
+        clone.exportNamedStyle(export_basis + ".qml")
+        log(f"  Style exportiert: {export_basis}.qml")
+    except Exception as fehler:
+        log(f"  Style NICHT uebernommen ({clone.name()}): {fehler}")
 
 
 def shp_exportieren(mem, pfad, crs):
@@ -414,18 +448,18 @@ def berechne_layout_nebeneinander(profile, zellen, reihen, spalten, luecke_m=Non
     Zeilen stapeln nach unten. Nur Verschiebung, nie Drehung.
     """
     ausdehnungen = [p.ausdehnung() for p in profile]
+    referenzen = [p.referenz_ausdehnung() for p in profile]
     breite = [e.width() for e in ausdehnungen]
-    hoehe = [e.height() for e in ausdehnungen]
     mittel_breite = sum(breite) / len(breite)
-    mittel_hoehe = sum(hoehe) / len(hoehe)
     if luecke_m is None:
-        luecke = max(0.5, 0.10 * mittel_breite)
-        luecke_y = max(0.5, 0.10 * mittel_hoehe)
+        luecke = max(0.5, 0.10 * mittel_breite)  # horizontal: 10 % mittlere Breite, mind. 0,5 m
+        luecke_y = 0.0                            # vertikal: Zeilen stapeln direkt
     else:
         luecke = float(luecke_m)
         luecke_y = float(luecke_m)
+    log(f"Layout-Regeln: luecke_x={luecke:.3f} m, luecke_y={luecke_y:.3f} m")
 
-    oberkante = max(e.yMaximum() for e in ausdehnungen)
+    oberkante = max(e.yMaximum() for e in referenzen)
     ergebnis = []
     for r in range(reihen):
         zeilen_hoehe = 0.0
@@ -436,11 +470,12 @@ def berechne_layout_nebeneinander(profile, zellen, reihen, spalten, luecke_m=Non
                 ergebnis.append(None)
                 continue
             e = ausdehnungen[idx]
+            ref = referenzen[idx]
             dx = cursor_x - e.xMinimum()
-            dy = oberkante - e.yMaximum()
+            dy = oberkante - ref.yMaximum()  # gleiche Hoehe ueber Raster-Referenz
             ergebnis.append((profile[idx], dx, dy))
             cursor_x += e.width() + luecke
-            zeilen_hoehe = max(zeilen_hoehe, e.height())
+            zeilen_hoehe = max(zeilen_hoehe, ref.height())
         oberkante -= zeilen_hoehe + luecke_y
     return ergebnis
 
@@ -473,13 +508,16 @@ def tafel_exportieren(profil_zuordnungen, zielordner, spiegeln=None, x_null=None
             f"spiegeln_x={spiegeln_x} x_null={x_null}"
         )
 
-        for mem in profil.memory_kopien(dx=dx, dy=dy, spiegeln_x=spiegeln_x):
+        for clone, mem in zip(
+            profil.vektor_layer, profil.memory_kopien(dx=dx, dy=dy, spiegeln_x=spiegeln_x)
+        ):
             shp_pfad = os.path.join(
                 zielordner,
                 f"{profil.name}_{_dateiname_sauber(mem.name())}_layout.shp",
             )
             guard_ziel_vs_quelle(shp_pfad, profil.quell_pfade())
             shp_exportieren(mem, shp_pfad, crs)
+            _style_uebernehmen(clone, os.path.splitext(shp_pfad)[0])
             log(f"  geschrieben: {shp_pfad}")
             vl = QgsVectorLayer(shp_pfad, mem.name(), "ogr")
             if vl.isValid():
