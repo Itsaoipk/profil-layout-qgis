@@ -47,6 +47,9 @@ class DialogEingabe(QDialog):
         datei_zeile.addWidget(self.datei_edit)
         datei_zeile.addWidget(self.datei_button)
         quell_layout.addLayout(datei_zeile)
+        quell_layout.addWidget(QLabel(
+            "Mehrere .qgz auf einmal: im Dateidialog Strg/Ctrl halten und klicken."
+        ))
 
         ordner_zeile = QHBoxLayout()
         self.ordner_edit = QLineEdit()

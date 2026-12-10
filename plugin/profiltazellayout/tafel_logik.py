@@ -14,10 +14,11 @@ import os
 from xml.sax.saxutils import escape
 
 from qgis.PyQt.QtCore import QVariant
+from qgis.PyQt.QtGui import QTransform
 from qgis.core import (
     QgsProject, QgsVectorLayer, QgsRasterLayer, QgsMemoryProviderUtils,
     QgsFeature, QgsGeometry, QgsCoordinateReferenceSystem, QgsRectangle,
-    QgsVectorLayerExporter, QgsAffineTransform, QgsWkbTypes,
+    QgsVectorLayerExporter, QgsWkbTypes,
     QgsFields, QgsField, QgsPointXY,
 )
 
@@ -152,7 +153,7 @@ class ProfilQuelle:
                 g = QgsGeometry(f.geometry())
                 if not g.isNull():
                     if spiegeln_x is not None:
-                        t = QgsAffineTransform()
+                        t = QTransform()
                         t.translate(2.0 * spiegeln_x, 0.0)
                         t.scale(-1.0, 1.0)
                         g.transform(t)
