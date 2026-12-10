@@ -73,6 +73,13 @@ def raster_quelle_abs(qgz_pfad, layer):
             os.path.join(os.path.dirname(qgz_pfad), quelle)
         )
     quelle = os.path.abspath(quelle)
+    if not os.path.exists(quelle):
+        # Fallback: nur Dateiname neben der .qgz suchen
+        neben = os.path.abspath(
+            os.path.join(os.path.dirname(qgz_pfad), os.path.basename(quelle))
+        )
+        if os.path.exists(neben):
+            quelle = neben
     basis, ext = os.path.splitext(quelle)
     if ext.lower() in (".tif", ".tiff"):
         vrt = basis + "_profil.vrt"
@@ -104,6 +111,20 @@ def gdal_raster_info(raster_pfad):
     return info
 
 
+def _layer_extent(layer):
+    """Extent des Layers; Fallback: Ausdehnung aus den Feature-Geometrien."""
+    e = layer.extent()
+    if e is not None and not e.isNull():
+        return e
+    rect = None
+    for f in layer.getFeatures():
+        g = f.geometry()
+        if g is not None and not g.isNull():
+            b = g.boundingBox()
+            rect = b if rect is None else rect.combineExtentWith(b)
+    return rect
+
+
 class ProfilQuelle:
     """Ein .qgz, ueber eigenes QgsProject geladen; Layer nur geklont/gelesen."""
 
@@ -116,6 +137,7 @@ class ProfilQuelle:
         self.projekt.setCrs(QgsCoordinateReferenceSystem(EPSG))
         self.vektor_layer = []
         self.raster = None
+        self.raster_layer = None
         self._laden()
 
     def _laden(self):
@@ -125,6 +147,7 @@ class ProfilQuelle:
                 clone.setReadOnly(True)
                 self.vektor_layer.append(clone)
             elif isinstance(layer, QgsRasterLayer):
+                self.raster_layer = layer.clone()
                 pfad = raster_quelle_abs(self.pfad, layer)
                 if os.path.exists(pfad):
                     self.raster = gdal_raster_info(pfad)
@@ -138,8 +161,12 @@ class ProfilQuelle:
     def ausdehnung(self):
         rect = None
         for layer in self.vektor_layer:
-            e = layer.extent()
-            if not e.isNull():
+            e = _layer_extent(layer)
+            if e is not None and not e.isNull():
+                rect = e if rect is None else rect.combineExtentWith(e)
+        if self.raster_layer is not None:
+            e = self.raster_layer.extent()
+            if e is not None and not e.isNull():
                 rect = e if rect is None else rect.combineExtentWith(e)
         if self.raster:
             ulx, pw, _rx, uly, _ry, ph = self.raster["geotransform"]
@@ -147,7 +174,10 @@ class ProfilQuelle:
             r = QgsRectangle(ulx, uly + h * ph, ulx + w * pw, uly)
             rect = r if rect is None else rect.combineExtentWith(r)
         if rect is None:
-            raise Exception(f"Profil hat keine Ausdehnung: {self.name}")
+            raise Exception(
+                f"Profil hat keine Ausdehnung: {self.name} - weder Vektor- noch "
+                f"Rasterdaten gefunden. Bitte .qgz und verknuepfte Dateien pruefen: {self.pfad}"
+            )
         return rect
 
     def profil_linie(self):
