@@ -22,6 +22,23 @@ from qgis.core import (
     QgsFields, QgsField, QgsPointXY,
 )
 
+# API-Audit QGIS 3.44 (Qt6): Enums sind scoped.
+# PyQt6: QVariant.String existiert nicht -> QVariant.Type.String.
+# 3.44: QgsGeometry.type() liefert Qgis.GeometryType, wkbType() liefert Qgis.WkbType.
+_QV_STRING = getattr(QVariant, "String", None)
+if _QV_STRING is None:
+    _QV_STRING = getattr(getattr(QVariant, "Type", None), "String", None)
+if _QV_STRING is None:
+    from qgis.PyQt.QtCore import QMetaType
+    _QV_STRING = QMetaType.Type.QString
+try:
+    from qgis.core import Qgis
+    _GEOMETRY_LINE = Qgis.GeometryType.Line
+    _WKB_POINT = Qgis.WkbType.Point
+except (ImportError, AttributeError):
+    _GEOMETRY_LINE = QgsWkbTypes.LineGeometry
+    _WKB_POINT = QgsWkbTypes.Point
+
 EPSG = "EPSG:25832"
 SHP_SIDECARS = (".shp", ".shx", ".dbf", ".prj", ".cpg", ".qml", ".qix")
 
@@ -138,7 +155,7 @@ class ProfilQuelle:
         for layer in self.vektor_layer:
             for f in layer.getFeatures():
                 g = f.geometry()
-                if g is not None and not g.isNull() and g.type() == QgsWkbTypes.LineGeometry:
+                if g is not None and not g.isNull() and g.type() == _GEOMETRY_LINE:
                     return g
         return None
 
@@ -340,10 +357,10 @@ def transf_punkt(x, spiegeln_x, dx):
 
 def _punkt_layer_exportieren(name, feld_name, punkte, zielordner, quell_pfade):
     felder = QgsFields()
-    felder.append(QgsField(feld_name, QVariant.String, len=64))
+    felder.append(QgsField(feld_name, _QV_STRING, len=64))
     crs = QgsCoordinateReferenceSystem(EPSG)
     mem = QgsMemoryProviderUtils.createMemoryLayer(
-        name, felder, QgsWkbTypes.Point, crs
+        name, felder, _WKB_POINT, crs
     )
     if not mem.isValid():
         raise Exception(f"Memory-Layer ungueltig: {name}")
