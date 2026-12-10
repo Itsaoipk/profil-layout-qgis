@@ -22,9 +22,24 @@ class Ablauf:
             self._kreuzschnitt(daten)
 
     def _nebeneinander(self, daten):
-        raise NotImplementedError(
-            "Modus Nebeneinander wird in v0.2.0 umgesetzt. "
-            f"{len(daten['dateien'])} Profile, Ziel: {daten['zielordner']}"
+        from .dialog_nebeneinander import DialogNebeneinander
+        from .tafel_logik import ProfilQuelle, berechne_layout_nebeneinander, tafel_exportieren
+
+        dialog = DialogNebeneinander(daten["dateien"], self.iface.mainWindow())
+        if not dialog.exec():
+            return
+        erg = dialog.ergebnis()
+
+        profile = [ProfilQuelle(p) for p in daten["dateien"]]
+        layout = berechne_layout_nebeneinander(
+            profile, erg["zellen"], erg["reihen"], erg["spalten"], erg["versatz"]
+        )
+        tafel_pfad = tafel_exportieren(layout, daten["zielordner"])
+        QMessageBox.information(
+            self.iface.mainWindow(),
+            "ProfilTafellayout",
+            f"Tafel erstellt:\n{tafel_pfad}\n\n"
+            f"Massstab-Info: {erg['massstab']} (gespeichert)."
         )
 
     def _kreuzschnitt(self, daten):

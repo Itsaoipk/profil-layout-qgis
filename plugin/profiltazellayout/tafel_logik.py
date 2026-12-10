@@ -1,0 +1,321 @@
+"""Kernlogik ProfilTafellayout.
+
+Sicherheitsregeln (hart):
+- Originale (.qgz/.shp/.vrt) werden NIEMALS veraendert.
+- Jedes .qgz wird ueber ein EIGENES QgsProject gelesen; Vektorlayer werden
+  geklont (neue UUID) und sofort setReadOnly(True).
+- Vektor-Verschiebung/Spiegelung passiert nur auf frischen Memory-Kopien.
+- Raster: nie bestehende VRTs patchen, nur NEUE VRT-XML schreiben
+  (SourceFilename absolut, SRS hart EPSG:25832, GeoTransform direkt).
+- Guard: Exception, wenn Exportziel == Original-Quelle.
+"""
+
+import os
+from xml.sax.saxutils import escape
+
+from qgis.core import (
+    QgsProject, QgsVectorLayer, QgsRasterLayer, QgsMemoryProviderUtils,
+    QgsFeature, QgsGeometry, QgsCoordinateReferenceSystem, QgsRectangle,
+    QgsVectorLayerExporter, QgsAffineTransform, QgsWkbTypes,
+)
+
+EPSG = "EPSG:25832"
+SHP_SIDECARS = (".shp", ".shx", ".dbf", ".prj", ".cpg", ".qml", ".qix")
+
+try:
+    from osgeo import gdal
+except ImportError:
+    gdal = None
+
+
+def guard_ziel_vs_quelle(ziel_pfad, quell_pfade):
+    ziel = os.path.realpath(ziel_pfad)
+    for quelle in quell_pfade:
+        if ziel == os.path.realpath(quelle):
+            raise Exception(
+                "SICHERHEIT: Exportziel darf nicht der Original-Quelle "
+                f"entsprechen: {ziel}"
+            )
+
+
+def raster_quelle_abs(qgz_pfad, layer):
+    quelle = layer.source().split("|")[0]
+    if not os.path.isabs(quelle):
+        quelle = os.path.normpath(
+            os.path.join(os.path.dirname(qgz_pfad), quelle)
+        )
+    quelle = os.path.abspath(quelle)
+    basis, ext = os.path.splitext(quelle)
+    if ext.lower() in (".tif", ".tiff"):
+        vrt = basis + "_profil.vrt"
+        if os.path.exists(vrt):
+            return os.path.abspath(vrt)
+    return quelle
+
+
+def gdal_raster_info(raster_pfad):
+    if gdal is None:
+        raise Exception("osgeo.gdal nicht verfuegbar - Raster-Info unmoeglich.")
+    ds = gdal.Open(raster_pfad)
+    if ds is None:
+        raise Exception(f"Raster nicht lesbar: {raster_pfad}")
+    info = {
+        "pfad": os.path.abspath(raster_pfad),
+        "geotransform": ds.GetGeoTransform(),
+        "breite": ds.RasterXSize,
+        "hoehe": ds.RasterYSize,
+        "baender": [],
+    }
+    for i in range(1, ds.RasterCount + 1):
+        band = ds.GetRasterBand(i)
+        info["baender"].append({
+            "datentyp": gdal.GetDataTypeName(band.DataType),
+            "farbinterp": band.GetColorInterpretation(),
+        })
+    ds = None
+    return info
+
+
+class ProfilQuelle:
+    """Ein .qgz, ueber eigenes QgsProject geladen; Layer nur geklont/gelesen."""
+
+    def __init__(self, pfad):
+        self.pfad = os.path.abspath(pfad)
+        self.name = os.path.splitext(os.path.basename(self.pfad))[0]
+        self.projekt = QgsProject()
+        if not self.projekt.read(self.pfad):
+            raise Exception(f"Projekt nicht lesbar: {self.pfad}")
+        self.projekt.setCrs(QgsCoordinateReferenceSystem(EPSG))
+        self.vektor_layer = []
+        self.raster = None
+        self._laden()
+
+    def _laden(self):
+        for layer in self.projekt.mapLayers().values():
+            if isinstance(layer, QgsVectorLayer):
+                clone = layer.clone()
+                clone.setReadOnly(True)
+                self.vektor_layer.append(clone)
+            elif isinstance(layer, QgsRasterLayer):
+                pfad = raster_quelle_abs(self.pfad, layer)
+                if os.path.exists(pfad):
+                    self.raster = gdal_raster_info(pfad)
+
+    def quell_pfade(self):
+        pfade = [self.pfad]
+        if self.raster:
+            pfade.append(self.raster["pfad"])
+        return pfade
+
+    def ausdehnung(self):
+        rect = None
+        for layer in self.vektor_layer:
+            e = layer.extent()
+            if not e.isNull():
+                rect = e if rect is None else rect.combineExtentWith(e)
+        if self.raster:
+            ulx, pw, _rx, uly, _ry, ph = self.raster["geotransform"]
+            w, h = self.raster["breite"], self.raster["hoehe"]
+            r = QgsRectangle(ulx, uly + h * ph, ulx + w * pw, uly)
+            rect = r if rect is None else rect.combineExtentWith(r)
+        if rect is None:
+            raise Exception(f"Profil hat keine Ausdehnung: {self.name}")
+        return rect
+
+    def profil_linie(self):
+        """Erste verfuegbare Linien-Geometrie aller Vektorlayer (fuer E-Auto)."""
+        for layer in self.vektor_layer:
+            for f in layer.getFeatures():
+                g = f.geometry()
+                if g is not None and not g.isNull() and g.type() == QgsWkbTypes.LineGeometry:
+                    return g
+        return None
+
+    def memory_kopien(self, dx=0.0, dy=0.0, spiegeln_x=None):
+        """Frische Memory-Kopien aller Vektorlayer, transformiert.
+
+        Reihenfolge: erst Spiegelung x' = 2*x_E - x, dann Verschiebung.
+        """
+        for clone in self.vektor_layer:
+            felder = clone.fields()
+            mem = QgsMemoryProviderUtils.createMemoryLayer(
+                clone.name(), felder, clone.wkbType(), clone.crs()
+            )
+            if not mem.isValid():
+                raise Exception(f"Memory-Layer ungueltig: {clone.name()}")
+            feats = []
+            for f in clone.getFeatures():
+                nf = QgsFeature(felder)
+                nf.setAttributes(f.attributes())
+                g = QgsGeometry(f.geometry())
+                if not g.isNull():
+                    if spiegeln_x is not None:
+                        t = QgsAffineTransform()
+                        t.translate(2.0 * spiegeln_x, 0.0)
+                        t.scale(-1.0, 1.0)
+                        g.transform(t)
+                    if dx != 0.0 or dy != 0.0:
+                        g.translate(dx, dy)
+                nf.setGeometry(g)
+                feats.append(nf)
+            mem.dataProvider().addFeatures(feats)
+            mem.updateExtents()
+            yield mem
+
+
+def shp_exportieren(mem, pfad, crs):
+    basis = os.path.splitext(pfad)[0]
+    for ext in SHP_SIDECARS:
+        sidecar = basis + ext
+        if os.path.exists(sidecar):
+            os.remove(sidecar)
+    fehler, meldung = QgsVectorLayerExporter.exportLayer(
+        mem, pfad, "ogr", crs, False
+    )
+    if fehler != QgsVectorLayerExporter.Success:
+        raise Exception(f"Shapefile-Export fehlgeschlagen ({fehler}): {meldung}")
+    with open(basis + ".cpg", "w", encoding="utf-8") as fh:
+        fh.write("UTF-8")
+    return pfad
+
+
+_FARBINTERP = {
+    1: "Gray", 2: "Palette", 3: "Red", 4: "Green", 5: "Blue", 6: "Alpha",
+}
+
+
+def vrt_schreiben(ziel_vrt, raster_info, ulx, pixel_w, uly, pixel_h):
+    w = raster_info["breite"]
+    h = raster_info["hoehe"]
+    gt = f"{ulx}, {pixel_w}, 0, {uly}, 0, {pixel_h}"
+    teile = [
+        f'<VRTDataset rasterXSize="{w}" rasterYSize="{h}">',
+        f"  <SRS>{EPSG}</SRS>",
+        f"  <GeoTransform>{gt}</GeoTransform>",
+    ]
+    quelle = escape(raster_info["pfad"])
+    for i, band in enumerate(raster_info["baender"], start=1):
+        interp = _FARBINTERP.get(band["farbinterp"], "Undefined")
+        teile.append(
+            f'  <VRTRasterBand dataType="{band["datentyp"]}" band="{i}">'
+        )
+        teile.append(f"    <ColorInterp>{interp}</ColorInterp>")
+        teile.append("    <SimpleSource>")
+        teile.append(
+            f'      <SourceFilename relativeToVRT="0">{quelle}</SourceFilename>'
+        )
+        teile.append(f"      <SourceBand>{i}</SourceBand>")
+        teile.append(
+            f'      <SrcRect xOff="0" yOff="0" xSize="{w}" ySize="{h}"/>'
+        )
+        teile.append(
+            f'      <DstRect xOff="0" yOff="0" xSize="{w}" ySize="{h}"/>'
+        )
+        teile.append("    </SimpleSource>")
+        teile.append("  </VRTRasterBand>")
+    teile.append("</VRTDataset>")
+    with open(ziel_vrt, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(teile) + "\n")
+    return ziel_vrt
+
+
+def berechne_layout_nebeneinander(profile, zellen, reihen, spalten, luecke_m=None):
+    """Zellen: Liste (zeilenweise) mit Profil-Index oder None.
+
+    Rueckgabe: Liste (profil, dx, dy) in Zellen-Reihenfolge.
+    Profile einer Zeile: gleiche Oberkante (ymax = Hoehe m NHN),
+    Zeilen stapeln nach unten. Nur Verschiebung, nie Drehung.
+    """
+    ausdehnungen = [p.ausdehnung() for p in profile]
+    breite = [e.width() for e in ausdehnungen]
+    hoehe = [e.height() for e in ausdehnungen]
+    mittel_breite = sum(breite) / len(breite)
+    mittel_hoehe = sum(hoehe) / len(hoehe)
+    if luecke_m is None:
+        luecke = max(0.5, 0.10 * mittel_breite)
+        luecke_y = max(0.5, 0.10 * mittel_hoehe)
+    else:
+        luecke = float(luecke_m)
+        luecke_y = float(luecke_m)
+
+    oberkante = max(e.yMaximum() for e in ausdehnungen)
+    ergebnis = []
+    for r in range(reihen):
+        zeilen_hoehe = 0.0
+        cursor_x = 0.0
+        for c in range(spalten):
+            idx = zellen[r * spalten + c]
+            if idx is None:
+                ergebnis.append(None)
+                continue
+            e = ausdehnungen[idx]
+            dx = cursor_x - e.xMinimum()
+            dy = oberkante - e.yMaximum()
+            ergebnis.append((profile[idx], dx, dy))
+            cursor_x += e.width() + luecke
+            zeilen_hoehe = max(zeilen_hoehe, e.height())
+        oberkante -= zeilen_hoehe + luecke_y
+    return ergebnis
+
+
+def tafel_exportieren(profil_zuordnungen, zielordner, spiegeln=None, x_null=None):
+    """Exportiert alle Profile als *_layout.shp / *_layout.vrt + Tafel.qgz.
+
+    profil_zuordnungen: Liste (ProfilQuelle, dx, dy) oder None.
+    spiegeln: None oder dict {profil_name: x_E}; x_null: None oder x_E
+    (X = 0 in E nach der Spiegelung).
+    """
+    os.makedirs(zielordner, exist_ok=True)
+    zielordner = os.path.abspath(zielordner)
+    crs = QgsCoordinateReferenceSystem(EPSG)
+    out = QgsProject()
+    out.setCrs(crs)
+    gruppe = out.layerTreeRoot().addGroup("Tafel")
+
+    for eintrag in profil_zuordnungen:
+        if eintrag is None:
+            continue
+        profil, dx, dy = eintrag
+        spiegeln_x = None
+        if spiegeln and profil.name in spiegeln:
+            spiegeln_x = spiegeln[profil.name]
+        if x_null is not None:
+            dx = dx - x_null
+
+        for mem in profil.memory_kopien(dx=dx, dy=dy, spiegeln_x=spiegeln_x):
+            shp_pfad = os.path.join(
+                zielordner, f"{profil.name}_layout.shp"
+            )
+            guard_ziel_vs_quelle(shp_pfad, profil.quell_pfade())
+            shp_exportieren(mem, shp_pfad, crs)
+            vl = QgsVectorLayer(shp_pfad, mem.name(), "ogr")
+            if vl.isValid():
+                out.addMapLayer(vl, False)
+                gruppe.addLayer(vl)
+
+        if profil.raster:
+            ulx, pw, _rx, uly, _ry, ph = profil.raster["geotransform"]
+            if spiegeln_x is not None:
+                ulx = 2.0 * spiegeln_x - ulx
+                pw = -pw
+            ulx += dx
+            uly += dy
+            vrt_pfad = os.path.join(
+                zielordner, f"{profil.name}_layout.vrt"
+            )
+            guard_ziel_vs_quelle(vrt_pfad, profil.quell_pfade())
+            vrt_schreiben(vrt_pfad, profil.raster, ulx, pw, uly, ph)
+            rl = QgsRasterLayer(vrt_pfad, profil.name, "gdal")
+            if rl.isValid():
+                out.addMapLayer(rl, False)
+                gruppe.addLayer(rl)
+
+    tafel_pfad = os.path.join(zielordner, "Tafel.qgz")
+    alle_quellen = []
+    for eintrag in profil_zuordnungen:
+        if eintrag is not None:
+            alle_quellen.extend(eintrag[0].quell_pfade())
+    guard_ziel_vs_quelle(tafel_pfad, alle_quellen)
+    if not out.write(tafel_pfad):
+        raise Exception(f"Tafel.qgz konnte nicht geschrieben werden: {tafel_pfad}")
+    return tafel_pfad
