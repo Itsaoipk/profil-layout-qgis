@@ -1,3 +1,3 @@
 def classFactory(iface):
-    from .profil_tazellayout_plugin import ProfilTafellayoutPlugin
+    from .profil_tafellayout_plugin import ProfilTafellayoutPlugin
     return ProfilTafellayoutPlugin(iface)

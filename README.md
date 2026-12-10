@@ -18,7 +18,7 @@ Originale (.qgz/.shp/.vrt) werden nie veraendert. Ausgabe nur als NEUE Dateien
 
 ## Installation
 
-Ordner `plugin/profiltazellayout` zippen und in das QGIS-Plugin-Verzeichnis kopieren
+Ordner `plugin/profiltafellayout` zippen und in das QGIS-Plugin-Verzeichnis kopieren
 (Windows: `C:\Users\<NUTZER>\AppData\Roaming\QGIS\QGIS3\profiles\default\python\plugins\`),
 QGIS neu starten, Plugin im Plugin-Manager aktivieren. Aufruf:
 **Erweiterungen -> ProfilTafellayout -> "Tafel erstellen ..."**.
