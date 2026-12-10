@@ -240,6 +240,24 @@ class ProfilQuelle:
                 )
                 if os.path.exists(pfad):
                     self.raster = gdal_raster_info(pfad)
+                    # Georeferenz aus dem Rasterlayer-Extent des Projekts ableiten
+                    # (Datei-VRT kann abweichende Georeferenz haben -> Versatz!).
+                    # Fallback bleibt die Datei-Geotransform (z. B. bei NaN-Extent).
+                    e = self.raster_layer.extent()
+                    w = self.raster["breite"]
+                    h = self.raster["hoehe"]
+                    if _rect_gueltig(e) and w > 0 and h > 0:
+                        self.raster["geotransform"] = (
+                            e.xMinimum(), e.width() / w, 0.0,
+                            e.yMaximum(), 0.0, -e.height() / h,
+                        )
+                        log(
+                            f"  Raster-Georeferenz aus Layer-Extent: "
+                            f"ulx={e.xMinimum():.3f} uly={e.yMaximum():.3f} "
+                            f"pw={e.width() / w:.6f} ph={-e.height() / h:.6f}"
+                        )
+                    else:
+                        log("  Raster-Layer-Extent nicht nutzbar (NaN/null) - Datei-Geotransform bleibt.")
         log(
             f"Profil geladen: {self.name} ({len(self.vektor_layer)} Vektorlayer, "
             f"Raster: {self.raster['pfad'] if self.raster else 'nicht gefunden/lesbar'})"
