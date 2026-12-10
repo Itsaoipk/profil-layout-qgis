@@ -68,6 +68,31 @@ def guard_ziel_vs_quelle(ziel_pfad, quell_pfade):
             )
 
 
+def _finde_datei_smart(basename, start_dir, max_ebenen=2, max_eintraege=5000):
+    """Sucht eine Datei per Basename: direkt im Startverzeichnis, dann rekursiv
+    im Startverzeichnis und bis max_ebenen Eltern (auf max_eintraege begrenzt)."""
+    if not basename:
+        return None
+    start_dir = os.path.abspath(start_dir)
+    cand = os.path.join(start_dir, basename)
+    if os.path.exists(cand):
+        return cand
+    zaehler = 0
+    verzeichnis = start_dir
+    for _ in range(max_ebenen + 1):
+        for wurzel, _dirs, dateien in os.walk(verzeichnis):
+            zaehler += len(dateien)
+            if zaehler > max_eintraege:
+                return None
+            if basename in dateien:
+                return os.path.join(wurzel, basename)
+        parent = os.path.dirname(verzeichnis)
+        if parent == verzeichnis:
+            break
+        verzeichnis = parent
+    return None
+
+
 def raster_quelle_abs(qgz_pfad, layer):
     quelle = layer.source().split("|")[0]
     if not os.path.isabs(quelle):
@@ -76,17 +101,23 @@ def raster_quelle_abs(qgz_pfad, layer):
         )
     quelle = os.path.abspath(quelle)
     if not os.path.exists(quelle):
-        # Fallback: nur Dateiname neben der .qgz suchen
-        neben = os.path.abspath(
-            os.path.join(os.path.dirname(qgz_pfad), os.path.basename(quelle))
+        gefunden = _finde_datei_smart(
+            os.path.basename(quelle), os.path.dirname(qgz_pfad)
         )
-        if os.path.exists(neben):
-            quelle = neben
+        if gefunden:
+            log(f"Raster per Basename-Suche gefunden: {quelle} -> {gefunden}")
+            quelle = gefunden
     basis, ext = os.path.splitext(quelle)
     if ext.lower() in (".tif", ".tiff"):
         vrt = basis + "_profil.vrt"
         if os.path.exists(vrt):
             return os.path.abspath(vrt)
+        vrt_gefunden = _finde_datei_smart(
+            os.path.basename(basis) + "_profil.vrt", os.path.dirname(qgz_pfad)
+        )
+        if vrt_gefunden:
+            log(f"_profil.vrt per Basename-Suche gefunden: {vrt_gefunden}")
+            return os.path.abspath(vrt_gefunden)
     return quelle
 
 
@@ -148,9 +179,17 @@ class ProfilQuelle:
                 clone = layer.clone()
                 clone.setReadOnly(True)
                 self.vektor_layer.append(clone)
+                log(
+                    f"  Vektorlayer '{layer.name()}': valid={layer.isValid()} "
+                    f"extent_null={clone.extent().isNull()} quelle={layer.source().split('|')[0]}"
+                )
             elif isinstance(layer, QgsRasterLayer):
                 self.raster_layer = layer.clone()
                 pfad = raster_quelle_abs(self.pfad, layer)
+                log(
+                    f"  Rasterlayer '{layer.name()}': valid={layer.isValid()} "
+                    f"quelle={pfad} exists={os.path.exists(pfad)}"
+                )
                 if os.path.exists(pfad):
                     self.raster = gdal_raster_info(pfad)
         log(
@@ -180,9 +219,19 @@ class ProfilQuelle:
             r = QgsRectangle(ulx, uly + h * ph, ulx + w * pw, uly)
             rect = r if rect is None else rect.combineExtentWith(r)
         if rect is None:
+            details = "; ".join(
+                f"'{l.name()}' (valid={l.isValid()}, extent_null={l.extent().isNull()})"
+                for l in self.vektor_layer
+            ) or "keine"
+            raster_info = (
+                f"'{self.raster_layer.name()}' (valid={self.raster_layer.isValid()}, "
+                f"extent_null={self.raster_layer.extent().isNull()})"
+                if self.raster_layer is not None else "keiner"
+            )
             raise Exception(
-                f"Profil hat keine Ausdehnung: {self.name} - weder Vektor- noch "
-                f"Rasterdaten gefunden. Bitte .qgz und verknuepfte Dateien pruefen: {self.pfad}"
+                f"Profil hat keine Ausdehnung: {self.name} - keine Vektor- oder "
+                f"Rasterdaten gefunden. Vektorlayer: {details}; Raster: {raster_info}. "
+                f"Bitte .qgz und verknuepfte Dateien pruefen: {self.pfad}"
             )
         return rect
 
