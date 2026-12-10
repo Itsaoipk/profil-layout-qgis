@@ -44,6 +44,8 @@ class ProfilTafellayoutPlugin:
         try:
             self.ablauf.starten()
         except Exception as fehler:
+            from .protokoll import log
+            log(f"FEHLER: {fehler}")
             QMessageBox.critical(
                 self.iface.mainWindow(),
                 "ProfilTafellayout",
