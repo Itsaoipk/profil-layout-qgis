@@ -44,11 +44,17 @@ class DialogEingabe(QDialog):
         self.datei_edit.setReadOnly(True)
         self.datei_button = QPushButton("Dateien ...")
         self.datei_button.clicked.connect(self.dateien_waehlen)
+        self.datei_clear_button = QPushButton("Zuruecksetzen")
+        self.datei_clear_button.setToolTip("Dateiauswahl leeren")
+        self.datei_clear_button.clicked.connect(self.dateien_zuruecksetzen)
         datei_zeile.addWidget(self.datei_edit)
         datei_zeile.addWidget(self.datei_button)
+        datei_zeile.addWidget(self.datei_clear_button)
         quell_layout.addLayout(datei_zeile)
         quell_layout.addWidget(QLabel(
-            "Mehrere .qgz auf einmal: im Dateidialog Strg/Ctrl halten und klicken."
+            "Mehrere .qgz auch aus VERSCHIEDENEN Verzeichnissen: wiederholt "
+            "'Dateien ...' klicken - die Auswahl wird jeweils ADDiert "
+            "(innerhalb eines Ordners zusaetzlich Strg/Ctrl halten)."
         ))
 
         ordner_zeile = QHBoxLayout()
@@ -98,14 +104,23 @@ class DialogEingabe(QDialog):
 
     def dateien_waehlen(self):
         pfade, _ = QFileDialog.getOpenFileNames(
-            self, "Profil-Projekte waehlen", "",
+            self,
+            "Profil-Projekte waehlen (mehrmals aufrufbar - Auswahl wird addiert)",
+            "",
             "QGIS-Projekte (*.qgz)"
         )
         if pfade:
-            self._dateien = sorted(pfade)
+            vorhanden = set(self._dateien)
+            for p in pfade:
+                if p not in vorhanden:
+                    self._dateien.append(p)
+            self._dateien = sorted(self._dateien)
             self.ordner_edit.clear()
-            self.datei_edit.setText("; ".join(os.path.basename(p) for p in pfade))
             self._aktualisieren()
+
+    def dateien_zuruecksetzen(self):
+        self._dateien = []
+        self._aktualisieren()
 
     def ordner_waehlen(self):
         ordner = QFileDialog.getExistingDirectory(
@@ -125,9 +140,17 @@ class DialogEingabe(QDialog):
     def _aktualisieren(self):
         anzahl = len(self._dateien)
         if anzahl == 0:
+            self.datei_edit.clear()
+            self.datei_edit.setToolTip("")
             self.info_label.setText("Noch keine .qgz-Dateien gefunden.")
         else:
-            self.info_label.setText(f"{anzahl} Profil-Projekt(e) gefunden.")
+            namen = [os.path.basename(p) for p in self._dateien]
+            self.datei_edit.setText(f"{anzahl} Datei(en): " + "; ".join(namen))
+            self.datei_edit.setToolTip("\n".join(self._dateien))
+            self.info_label.setText(
+                f"{anzahl} Profil-Projekt(e) gewaehlt "
+                "(Tooltip der Zeile zeigt die vollstaendigen Pfade)."
+            )
 
     def pruefen_und_accept(self):
         if not self._dateien:
