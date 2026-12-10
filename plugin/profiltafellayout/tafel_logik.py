@@ -144,6 +144,20 @@ def gdal_raster_info(raster_pfad):
     return info
 
 
+def _kombiniere(a, b):
+    """Kombiniert zwei Rechtecke per min/max.
+
+    WICHTIG: QgsRectangle.combineExtentWith() liefert in den QGIS-3.44-Bindings
+    None zurueck - der Rueckgabewert darf nicht verwendet werden.
+    """
+    return QgsRectangle(
+        min(a.xMinimum(), b.xMinimum()),
+        min(a.yMinimum(), b.yMinimum()),
+        max(a.xMaximum(), b.xMaximum()),
+        max(a.yMaximum(), b.yMaximum()),
+    )
+
+
 def _rect_gueltig(e):
     """Robuste Pruefung: Ausdehnung nutzbar, wenn sie Ausdehnung hat ODER nicht
     null ist (isNull-Semantik hat sich zwischen QGIS-Versionen geaendert)."""
@@ -170,7 +184,7 @@ def _layer_extent(layer):
         g = f.geometry()
         if g is not None and not g.isNull():
             b = g.boundingBox()
-            rect = b if rect is None else rect.combineExtentWith(b)
+            rect = b if rect is None else _kombiniere(rect, b)
     return rect
 
 
@@ -231,7 +245,7 @@ class ProfilQuelle:
                 f"isNull={e0.isNull()} gueltig={_rect_gueltig(e)}"
             )
             if _rect_gueltig(e):
-                rect = e if rect is None else rect.combineExtentWith(e)
+                rect = e if rect is None else _kombiniere(rect, e)
         if self.raster_layer is not None:
             e = self.raster_layer.extent()
             log(
@@ -240,12 +254,12 @@ class ProfilQuelle:
                 f"isNull={e.isNull()}"
             )
             if _rect_gueltig(e):
-                rect = e if rect is None else rect.combineExtentWith(e)
+                rect = e if rect is None else _kombiniere(rect, e)
         if self.raster:
             ulx, pw, _rx, uly, _ry, ph = self.raster["geotransform"]
             w, h = self.raster["breite"], self.raster["hoehe"]
             r = QgsRectangle(ulx, uly + h * ph, ulx + w * pw, uly)
-            rect = r if rect is None else rect.combineExtentWith(r)
+            rect = r if rect is None else _kombiniere(rect, r)
         if rect is not None:
             log(f"  -> Ausdehnung: ({rect.xMinimum():.3f}, {rect.yMinimum():.3f}, "
                 f"{rect.xMaximum():.3f}, {rect.yMaximum():.3f})")
