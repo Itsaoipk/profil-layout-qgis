@@ -39,6 +39,8 @@ except (ImportError, AttributeError):
     _GEOMETRY_LINE = QgsWkbTypes.LineGeometry
     _WKB_POINT = QgsWkbTypes.Point
 
+from .protokoll import log
+
 EPSG = "EPSG:25832"
 SHP_SIDECARS = (".shp", ".shx", ".dbf", ".prj", ".cpg", ".qml", ".qix")
 
@@ -151,6 +153,10 @@ class ProfilQuelle:
                 pfad = raster_quelle_abs(self.pfad, layer)
                 if os.path.exists(pfad):
                     self.raster = gdal_raster_info(pfad)
+        log(
+            f"Profil geladen: {self.name} ({len(self.vektor_layer)} Vektorlayer, "
+            f"Raster: {self.raster['pfad'] if self.raster else 'nicht gefunden/lesbar'})"
+        )
 
     def quell_pfade(self):
         pfade = [self.pfad]
@@ -339,6 +345,10 @@ def tafel_exportieren(profil_zuordnungen, zielordner, spiegeln=None, x_null=None
             spiegeln_x = spiegeln[profil.name]
         if x_null is not None:
             dx = dx - x_null
+        log(
+            f"Export Profil '{profil.name}': dx={dx:.3f} dy={dy:.3f} "
+            f"spiegeln_x={spiegeln_x} x_null={x_null}"
+        )
 
         for mem in profil.memory_kopien(dx=dx, dy=dy, spiegeln_x=spiegeln_x):
             shp_pfad = os.path.join(
@@ -346,6 +356,7 @@ def tafel_exportieren(profil_zuordnungen, zielordner, spiegeln=None, x_null=None
             )
             guard_ziel_vs_quelle(shp_pfad, profil.quell_pfade())
             shp_exportieren(mem, shp_pfad, crs)
+            log(f"  geschrieben: {shp_pfad}")
             vl = QgsVectorLayer(shp_pfad, mem.name(), "ogr")
             if vl.isValid():
                 out.addMapLayer(vl, False)
@@ -363,6 +374,7 @@ def tafel_exportieren(profil_zuordnungen, zielordner, spiegeln=None, x_null=None
             )
             guard_ziel_vs_quelle(vrt_pfad, profil.quell_pfade())
             vrt_schreiben(vrt_pfad, profil.raster, ulx, pw, uly, ph)
+            log(f"  geschrieben: {vrt_pfad}")
             rl = QgsRasterLayer(vrt_pfad, profil.name, "gdal")
             if rl.isValid():
                 out.addMapLayer(rl, False)
@@ -376,6 +388,7 @@ def tafel_exportieren(profil_zuordnungen, zielordner, spiegeln=None, x_null=None
     guard_ziel_vs_quelle(tafel_pfad, alle_quellen)
     if not out.write(tafel_pfad):
         raise Exception(f"Tafel.qgz konnte nicht geschrieben werden: {tafel_pfad}")
+    log(f"Tafel geschrieben: {tafel_pfad}")
     return tafel_pfad
 
 

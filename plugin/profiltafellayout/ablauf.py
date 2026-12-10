@@ -3,6 +3,7 @@
 from qgis.PyQt.QtWidgets import QMessageBox
 
 from .dialog_eingabe import DialogEingabe, MODUS_NEBENEINANDER, MODUS_KREUZSCHNITT
+from .protokoll import protokoll_einrichten, log
 
 
 class Ablauf:
@@ -16,6 +17,10 @@ class Ablauf:
         if not self._dialog.exec():
             return
         daten = self._dialog.ergebnis()
+        protokoll_einrichten(daten["zielordner"])
+        log(f"Modus: {daten['modus']} | {len(daten['dateien'])} Profil(e) | Zielordner: {daten['zielordner']}")
+        for p in daten["dateien"]:
+            log(f"  Quelle: {p}")
         if daten["modus"] == MODUS_NEBENEINANDER:
             self._nebeneinander(daten)
         else:
@@ -29,12 +34,21 @@ class Ablauf:
         if not dialog.exec():
             return
         erg = dialog.ergebnis()
+        log(
+            f"Grid: {erg['reihen']}x{erg['spalten']}, Versatz: "
+            f"{'auto' if erg['versatz'] is None else str(erg['versatz']) + ' m'}, "
+            f"Massstab: {erg['massstab']}"
+        )
 
         profile = [ProfilQuelle(p) for p in daten["dateien"]]
         layout = berechne_layout_nebeneinander(
             profile, erg["zellen"], erg["reihen"], erg["spalten"], erg["versatz"]
         )
+        for eintrag in layout:
+            if eintrag is not None:
+                log(f"  Layout '{eintrag[0].name}': dx={eintrag[1]:.3f} dy={eintrag[2]:.3f}")
         tafel_pfad = tafel_exportieren(layout, daten["zielordner"])
+        log(f"FERTIG Nebeneinander: {tafel_pfad}")
         QMessageBox.information(
             self.iface.mainWindow(),
             "ProfilTafellayout",
@@ -62,6 +76,11 @@ class Ablauf:
         if not dialog.exec():
             return
         erg = dialog.ergebnis()
+        log(
+            f"Kreuzschnitt: A={daten['dateien'][erg['a']]} B={daten['dateien'][erg['b']]} "
+            f"E=({erg['punkt_e'][0]:.3f}, {erg['punkt_e'][1]:.3f}) spiegeln={erg['spiegeln']} "
+            f"x_null={erg['x_null']} naegel={erg['naegel']} hinweis={erg['hinweis']}"
+        )
 
         profile = [ProfilQuelle(p) for p in daten["dateien"]]
         a = profile[erg["a"]]
