@@ -13,10 +13,12 @@ Sicherheitsregeln (hart):
 import os
 from xml.sax.saxutils import escape
 
+from qgis.PyQt.QtCore import QVariant
 from qgis.core import (
     QgsProject, QgsVectorLayer, QgsRasterLayer, QgsMemoryProviderUtils,
     QgsFeature, QgsGeometry, QgsCoordinateReferenceSystem, QgsRectangle,
     QgsVectorLayerExporter, QgsAffineTransform, QgsWkbTypes,
+    QgsFields, QgsField, QgsPointXY,
 )
 
 EPSG = "EPSG:25832"
@@ -319,3 +321,44 @@ def tafel_exportieren(profil_zuordnungen, zielordner, spiegeln=None, x_null=None
     if not out.write(tafel_pfad):
         raise Exception(f"Tafel.qgz konnte nicht geschrieben werden: {tafel_pfad}")
     return tafel_pfad
+
+
+def transf_punkt(x, spiegeln_x, dx):
+    if spiegeln_x is not None:
+        x = 2.0 * spiegeln_x - x
+    return x + dx
+
+
+def _punkt_layer_exportieren(name, feld_name, punkte, zielordner, quell_pfade):
+    felder = QgsFields()
+    felder.append(QgsField(feld_name, QVariant.String, len=64))
+    crs = QgsCoordinateReferenceSystem(EPSG)
+    mem = QgsMemoryProviderUtils.createMemoryLayer(
+        name, felder, QgsWkbTypes.Point, crs
+    )
+    if not mem.isValid():
+        raise Exception(f"Memory-Layer ungueltig: {name}")
+    feats = []
+    for x, y, wert in punkte:
+        f = QgsFeature(felder)
+        f.setAttribute(feld_name, wert)
+        f.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(x, y)))
+        feats.append(f)
+    mem.dataProvider().addFeatures(feats)
+    mem.updateExtents()
+    pfad = os.path.join(zielordner, f"{name}_layout.shp")
+    guard_ziel_vs_quelle(pfad, quell_pfade)
+    shp_exportieren(mem, pfad, crs)
+    return pfad
+
+
+def naegel_exportieren(punkte, zielordner, quell_pfade):
+    return _punkt_layer_exportieren(
+        "Profilnaegel", "name", punkte, zielordner, quell_pfade
+    )
+
+
+def hinweis_exportieren(text, x, y, zielordner, quell_pfade):
+    return _punkt_layer_exportieren(
+        "Spiegelhinweis", "text", [(x, y, text)], zielordner, quell_pfade
+    )
