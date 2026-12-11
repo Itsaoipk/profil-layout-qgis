@@ -37,9 +37,11 @@ try:
     from qgis.core import Qgis
     _GEOMETRY_LINE = Qgis.GeometryType.Line
     _WKB_POINT = Qgis.WkbType.Point
+    _WKB_LINESTRING = Qgis.WkbType.LineString
 except (ImportError, AttributeError):
     _GEOMETRY_LINE = QgsWkbTypes.LineGeometry
     _WKB_POINT = QgsWkbTypes.Point
+    _WKB_LINESTRING = getattr(QgsWkbTypes, "LineString", getattr(QgsWkbTypes, "Line", 2))
 
 from .protokoll import log
 
@@ -886,7 +888,7 @@ def koordinatenraster_exportieren(zielordner, xmin, xmax, ymin, ymax, quell_pfad
     crs = QgsCoordinateReferenceSystem(EPSG)
 
     mem_lin = QgsMemoryProviderUtils.createMemoryLayer(
-        "Koordinatenraster", QgsFields(), _GEOMETRY_LINE, crs
+        "Koordinatenraster", QgsFields(), _WKB_LINESTRING, crs
     )
     if not mem_lin.isValid():
         raise Exception("Memory-Layer ungueltig: Koordinatenraster")
