@@ -705,6 +705,9 @@ def tafel_exportieren(profil_zuordnungen, zielordner, spiegeln=None, x_null=None
         for clone, mem in zip(
             profil.vektor_layer, profil.memory_kopien(dx=dx, dy=dy, spiegeln_x=spiegeln_x)
         ):
+            if koordinatenraster and "koordinatenraster" in mem.name().lower():
+                log(f"  uebersprungen (automatisches Koordinatenraster aktiv): {mem.name()}")
+                continue
             shp_pfad = os.path.join(
                 zielordner,
                 f"{profil.name}_{_dateiname_sauber(mem.name())}_layout.shp",
@@ -878,6 +881,13 @@ def koordinatenraster_exportieren(zielordner, xmin, xmax, ymin, ymax, quell_pfad
     """Automatisches Koordinatenraster (nur X-/Y-Achse mit Ticks + Beschriftung,
     wie das Originalraster von Profil A) als NEUE Dateien im Zielordner.
     X-Achse geht 10 cm ueber den Extent hinaus und endet auf einem 10-cm-Wert."""
+    for alt in os.listdir(zielordner):
+        if alt.lower().startswith("koordinatenraster") and "_layout." in alt.lower():
+            try:
+                os.remove(os.path.join(zielordner, alt))
+                log(f"  altes Koordinatenraster geloescht: {alt}")
+            except OSError as fehler:
+                log(f"  altes Koordinatenraster nicht loeschbar ({alt}): {fehler}")
     x0, x1, y0, y1 = _raster_grenzen(xmin, xmax, ymin, ymax)
     linien, labels = _koordinatenraster_geometrie(x0, x1, y0, y1, tick_m, label_m)
     log(
