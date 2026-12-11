@@ -25,20 +25,15 @@ class DialogNebeneinander(QDialog):
 
         layout = QVBoxLayout(self)
 
-        dim_box = QGroupBox("Grid")
+        dim_box = QGroupBox("Tafel (eine Zeile)")
         dim_layout = QHBoxLayout(dim_box)
-        dim_layout.addWidget(QLabel("Zeilen:"))
-        self.zeilen_spin = QSpinBox()
-        self.zeilen_spin.setRange(1, 10)
-        self.zeilen_spin.setValue(1)
-        self.zeilen_spin.valueChanged.connect(self._grid_neu_aufbauen)
-        dim_layout.addWidget(self.zeilen_spin)
-        dim_layout.addWidget(QLabel("Spalten:"))
+        dim_layout.addWidget(QLabel("Profile in einer Reihe (Spalten):"))
         self.spalten_spin = QSpinBox()
         self.spalten_spin.setRange(1, 10)
         self.spalten_spin.setValue(min(4, len(dateien)))
         self.spalten_spin.valueChanged.connect(self._grid_neu_aufbauen)
         dim_layout.addWidget(self.spalten_spin)
+        dim_layout.addWidget(QLabel("(Mehrere Zeilen: bitte Kartenlayout in QGIS nutzen)"))
         self.fuellung_button = QPushButton("Zeilenweise fuellen (links -> rechts)")
         self.fuellung_button.clicked.connect(self._fuellen)
         dim_layout.addWidget(self.fuellung_button)
@@ -95,7 +90,7 @@ class DialogNebeneinander(QDialog):
             if item.widget():
                 item.widget().setParent(None)
         self._zellen = []
-        reihen = self.zeilen_spin.value()
+        reihen = 1  # Einzeilen-Variante
         spalten = self.spalten_spin.value()
         for r in range(reihen):
             for c in range(spalten):
@@ -123,7 +118,7 @@ class DialogNebeneinander(QDialog):
     def ergebnis(self):
         settings = QSettings("Itsaoipk", "ProfilTafellayout")
         settings.setValue("massstab", self.massstab_combo.currentText())
-        reihen = self.zeilen_spin.value()
+        reihen = 1  # Einzeilen-Variante
         spalten = self.spalten_spin.value()
         zellen = []
         for combo in self._zellen:
