@@ -19,7 +19,7 @@ from qgis.core import (
     QgsProject, QgsVectorLayer, QgsRasterLayer, QgsMemoryProviderUtils,
     QgsFeature, QgsGeometry, QgsCoordinateReferenceSystem, QgsRectangle,
     QgsVectorLayerExporter, QgsWkbTypes, QgsVectorFileWriter,
-    QgsCoordinateTransformContext,
+    QgsCoordinateTransformContext, QgsCoordinateTransform,
     QgsFields, QgsField, QgsPointXY,
 )
 
@@ -112,29 +112,38 @@ def _finde_datei_smart(basename, start_dir, max_ebenen=2, max_eintraege=5000):
 
 
 def raster_quelle_abs(qgz_pfad, layer):
-    quelle = layer.source().split("|")[0]
+    """Rasterquelle absolut aufloesen.
+
+    WICHTIG fuer Vektor/Raster-Konsistenz: bevorzugt wird die EIGENE Quelldatei
+    des Layers (exakt die Pixel, die QGIS im Projekt anzeigt). <basis>_profil.vrt
+    wird nur als Fallback genutzt, wenn die Layer-Quelle nicht existiert —
+    eine abweichende Georeferenz des _profil.vrt wuerde Punkte/Koordinatenraster
+    gegen das Orthobild verschieben.
+    """
+    roh = layer.source().split("|")[0]
+    quelle = roh
     if not os.path.isabs(quelle):
         quelle = os.path.normpath(
             os.path.join(os.path.dirname(qgz_pfad), quelle)
         )
     quelle = os.path.abspath(quelle)
-    if not os.path.exists(quelle):
-        gefunden = _finde_datei_smart(
-            os.path.basename(quelle), os.path.dirname(qgz_pfad)
-        )
-        if gefunden:
-            log(f"Raster per Basename-Suche gefunden: {quelle} -> {gefunden}")
-            quelle = gefunden
+    if os.path.exists(quelle):
+        log(f"  Raster-Quelle (Layer selbst): {quelle}")
+        return quelle
+    log(f"  Raster-Quelle fehlt, suche Fallback: {quelle}")
+    gefunden = _finde_datei_smart(
+        os.path.basename(quelle), os.path.dirname(qgz_pfad)
+    )
+    if gefunden:
+        log(f"  Raster per Basename-Suche gefunden: {quelle} -> {gefunden}")
+        return gefunden
     basis, ext = os.path.splitext(quelle)
     if ext.lower() in (".tif", ".tiff"):
-        vrt = basis + "_profil.vrt"
-        if os.path.exists(vrt):
-            return os.path.abspath(vrt)
         vrt_gefunden = _finde_datei_smart(
             os.path.basename(basis) + "_profil.vrt", os.path.dirname(qgz_pfad)
         )
         if vrt_gefunden:
-            log(f"_profil.vrt per Basename-Suche gefunden: {vrt_gefunden}")
+            log(f"  _profil.vrt als Fallback gefunden: {vrt_gefunden}")
             return os.path.abspath(vrt_gefunden)
     return quelle
 
@@ -234,8 +243,10 @@ class ProfilQuelle:
             elif isinstance(layer, QgsRasterLayer):
                 self.raster_layer = layer.clone()
                 pfad = raster_quelle_abs(self.pfad, layer)
+                rcrs = layer.crs()
                 log(
                     f"  Rasterlayer '{layer.name()}': valid={layer.isValid()} "
+                    f"crs={rcrs.authid() if rcrs and rcrs.isValid() else '?'} "
                     f"quelle={pfad} exists={os.path.exists(pfad)}"
                 )
                 if os.path.exists(pfad):
@@ -244,6 +255,17 @@ class ProfilQuelle:
                     # (Datei-VRT kann abweichende Georeferenz haben -> Versatz!).
                     # Fallback bleibt die Datei-Geotransform (z. B. bei NaN-Extent).
                     e = self.raster_layer.extent()
+                    # Falls der Rasterlayer ein anderes CRS traegt als EPSG:25832,
+                    # Extent vor der VRT-Georeferenz nach EPSG:25832 transformieren,
+                    # sonst verrutscht das Orthobild gegen Punkte/Koordinatenraster.
+                    ziel_crs = QgsCoordinateReferenceSystem(EPSG)
+                    if rcrs and rcrs.isValid() and rcrs != ziel_crs:
+                        ct = QgsCoordinateTransform(
+                            rcrs, ziel_crs, self.projekt.transformContext()
+                        )
+                        e = ct.transformBoundingBox(e)
+                        log(f"  Raster-Extent nach CRS-Transform ({rcrs.authid()} -> {EPSG}): "
+                            f"({e.xMinimum():.3f}, {e.yMinimum():.3f}, {e.xMaximum():.3f}, {e.yMaximum():.3f})")
                     w = self.raster["breite"]
                     h = self.raster["hoehe"]
                     if _rect_gueltig(e) and w > 0 and h > 0:
