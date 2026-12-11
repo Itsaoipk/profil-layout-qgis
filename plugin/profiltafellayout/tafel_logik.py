@@ -272,6 +272,7 @@ class ProfilQuelle:
     def ausdehnung(self):
         log(f"ausdehnung '{self.name}':")
         rect = None
+        rect_vektor = None
         for layer in self.vektor_layer:
             e0 = layer.extent()
             e = _layer_extent(layer)
@@ -282,6 +283,18 @@ class ProfilQuelle:
             )
             if _rect_gueltig(e):
                 rect = e if rect is None else _kombiniere(rect, e)
+                rect_vektor = e if rect_vektor is None else _kombiniere(rect_vektor, e)
+        if rect_vektor is not None and self.raster_layer is not None:
+            re_ = self.raster_layer.extent()
+            if _rect_gueltig(re_):
+                log(
+                    f"  DIAG Quelle '{self.name}': Vektor-Extent "
+                    f"({rect_vektor.xMinimum():.3f}, {rect_vektor.yMinimum():.3f}, "
+                    f"{rect_vektor.xMaximum():.3f}, {rect_vektor.yMaximum():.3f}) vs Raster-Extent "
+                    f"({re_.xMinimum():.3f}, {re_.yMinimum():.3f}, {re_.xMaximum():.3f}, {re_.yMaximum():.3f}) "
+                    f"-> Offset dx={re_.xMinimum() - rect_vektor.xMinimum():.3f} "
+                    f"dy={re_.yMaximum() - rect_vektor.yMaximum():.3f}"
+                )
         if self.raster_layer is not None:
             e = self.raster_layer.extent()
             log(
