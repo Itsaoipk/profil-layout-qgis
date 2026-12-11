@@ -251,6 +251,8 @@ class ProfilQuelle:
                 )
                 if os.path.exists(pfad):
                     self.raster = gdal_raster_info(pfad)
+                    gt0 = self.raster["geotransform"]
+                    log(f"  DIAG2 Datei-GT '{os.path.basename(pfad)}': ulx={gt0[0]:.4f} pw={gt0[1]:.6f} uly={gt0[3]:.4f} ph={gt0[5]:.6f} size={self.raster['breite']}x{self.raster['hoehe']}")
                     # Georeferenz aus dem Rasterlayer-Extent des Projekts ableiten
                     # (Datei-VRT kann abweichende Georeferenz haben -> Versatz!).
                     # Fallback bleibt die Datei-Geotransform (z. B. bei NaN-Extent).
