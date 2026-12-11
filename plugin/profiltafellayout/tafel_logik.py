@@ -286,28 +286,25 @@ class ProfilQuelle:
                     self.raster = gdal_raster_info(pfad)
                     gt0 = self.raster["geotransform"]
                     log(f"  DIAG2 Datei-GT '{os.path.basename(pfad)}': ulx={gt0[0]:.4f} pw={gt0[1]:.6f} uly={gt0[3]:.4f} ph={gt0[5]:.6f} size={self.raster['breite']}x{self.raster['hoehe']}")
-                    # Georeferenz aus dem Rasterlayer-Extent des Projekts ableiten
-                    # (Datei-VRT kann abweichende Georeferenz haben -> Versatz!).
-                    # Fallback bleibt die Datei-Geotransform (z. B. bei NaN-Extent).
-                    # VRT-Georeferenz = Datei-Geotransform (gdal) der Layer-eigenen
-                    # Quelldatei — exakt das, was QGIS rendert. Layer-Extent nur
-                    # als Diagnose (DIAG) und Fallback, falls Datei-GT ungueltig.
+                    # VRT-Georeferenz = LAYER-Extent + LAYER-Pixelgroesse des Projekts
+                    # (das ist die Anzeige, die der Nutzer in der Quelle sieht —
+                    # Datei-GT weicht durch transparenten Rand um cm ab!).
+                    # Fallback: Datei-GT (gdal), falls Layer-Extent ungueltig (NaN).
                     e = self.raster_layer.extent()
-                    if _rect_gueltig(e):
-                        log(
-                            f"  Raster-Layer-Extent (nur Referenz): "
-                            f"({e.xMinimum():.3f}, {e.yMinimum():.3f}, {e.xMaximum():.3f}, {e.yMaximum():.3f})"
+                    lw = self.raster_layer.width()
+                    lh = self.raster_layer.height()
+                    if _rect_gueltig(e) and lw > 0 and lh > 0:
+                        self.raster["geotransform"] = (
+                            e.xMinimum(), e.width() / lw, 0.0,
+                            e.yMaximum(), 0.0, -e.height() / lh,
                         )
-                    gt = self.raster["geotransform"]
-                    if not (_rect_gueltig(QgsRectangle(gt[0], gt[3] + self.raster["hoehe"] * gt[5], gt[0] + self.raster["breite"] * gt[1], gt[3]))):
-                        log("  Datei-Geotransform ungueltig - Fallback auf Layer-Extent.")
-                        w = self.raster["breite"]
-                        h = self.raster["hoehe"]
-                        if _rect_gueltig(e) and w > 0 and h > 0:
-                            self.raster["geotransform"] = (
-                                e.xMinimum(), e.width() / w, 0.0,
-                                e.yMaximum(), 0.0, -e.height() / h,
-                            )
+                        gt = self.raster["geotransform"]
+                        log(
+                            f"  Raster-Georeferenz aus Layer-Extent ({lw}x{lh}px): "
+                            f"ulx={gt[0]:.4f} pw={gt[1]:.6f} uly={gt[3]:.4f} ph={gt[5]:.6f}"
+                        )
+                    else:
+                        log("  Raster-Layer-Extent ungueltig (NaN) - Datei-GT bleibt.")
         log(
             f"Profil geladen: {self.name} ({len(self.vektor_layer)} Vektorlayer, "
             f"Raster: {self.raster['pfad'] if self.raster else 'nicht gefunden/lesbar'})"
@@ -620,14 +617,7 @@ def tafel_exportieren(profil_zuordnungen, zielordner, spiegeln=None, x_null=None
 
         if profil.raster:
             ulx, pw, _rx, uly, _ry, ph = profil.raster["geotransform"]
-            src_rect = None
-            sicht = profil.raster.get("sichtbar")
-            if sicht is not None:
-                # transparenten Rand abschneiden: GT auf sichtbaren Bereich verschieben
-                xoff, yoff, sw, sh = sicht
-                ulx = ulx + xoff * pw
-                uly = uly + yoff * ph
-                src_rect = sicht
+            src_rect = None  # kein Crop: Georeferenz matcht bereits das Layer-Extent
             if spiegeln_x is not None:
                 ulx = 2.0 * spiegeln_x - ulx
                 pw = -pw
