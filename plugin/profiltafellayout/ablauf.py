@@ -82,13 +82,13 @@ class Ablauf:
         b = profile[erg["b"]]
         # STANDARD-Regel: Achse immer 10 cm rechts des aeusserst rechten Punktes
         # von Profil A; Profil B wird immer gespiegelt; X = 0 in E.
-        xE = spiegelachse_standard(a)
+        xE = spiegelachse_standard(a, b)
         yE = a.ausdehnung().yMaximum()
         spiegeln = {b.name: xE}
         x_null = xE if erg["x_null"] else None
         log(
             f"Kreuzschnitt: A={daten['dateien'][erg['a']]} B={daten['dateien'][erg['b']]} "
-            f"x_E={xE:.3f} (Standard: xmax(A)+0.10 m) spiegeln=B "
+            f"x_E={xE:.3f} (Standard: (rechtsA+rechtsB)/2+0.10 m) spiegeln=B "
             f"x_null={erg['x_null']} raster={erg['koordinatenraster']} "
             f"naegel={erg['naegel']} hinweis={erg['hinweis']}"
         )

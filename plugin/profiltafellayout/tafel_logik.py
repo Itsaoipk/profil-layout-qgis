@@ -261,10 +261,31 @@ class ProfilQuelle:
         if not self.projekt.read(self.pfad):
             raise Exception(f"Projekt nicht lesbar: {self.pfad}")
         self.projekt.setCrs(QgsCoordinateReferenceSystem(EPSG))
+        self.raster_gruppen_namen = self._raster_gruppen_namen()
         self.vektor_layer = []
         self.raster = None
         self.raster_layer = None
         self._laden()
+
+    def _raster_gruppen_namen(self):
+        """Namen aller Layer, die in einer Gruppe 'Koordinatenraster ...' liegen."""
+        namen = set()
+        try:
+            root = self.projekt.layerTreeRoot()
+
+            def walk(node, in_raster):
+                n = (node.name() or "").lower()
+                in_raster = in_raster or n.startswith("koordinatenraster")
+                layer = node.layer() if hasattr(node, "layer") else None
+                if layer is not None and in_raster:
+                    namen.add(layer.name())
+                for ch in node.children():
+                    walk(ch, in_raster)
+
+            walk(root, False)
+        except Exception as fehler:
+            log(f"  Raster-Gruppen nicht ermittelbar: {fehler}")
+        return namen
 
     def _laden(self):
         for layer in self.projekt.mapLayers().values():
@@ -705,8 +726,9 @@ def tafel_exportieren(profil_zuordnungen, zielordner, spiegeln=None, x_null=None
         for clone, mem in zip(
             profil.vektor_layer, profil.memory_kopien(dx=dx, dy=dy, spiegeln_x=spiegeln_x)
         ):
-            if koordinatenraster and "koordinatenraster" in mem.name().lower():
-                log(f"  uebersprungen (automatisches Koordinatenraster aktiv): {mem.name()}")
+            skip_namen = getattr(profil, "raster_gruppen_namen", set()) or set()
+            if koordinatenraster and (mem.name() in skip_namen or "koordinatenraster" in mem.name().lower()):
+                log(f"  uebersprungen (automatisches Koordinatenraster aktiv, Quell-Gruppe 'Koordinatenraster'): {mem.name()}")
                 continue
             shp_pfad = os.path.join(
                 zielordner,
@@ -819,12 +841,38 @@ def hinweis_exportieren(text, x, y, zielordner, quell_pfade):
     )
 
 
-def spiegelachse_standard(profil_a, abstand_m=0.10):
-    """Standard-Spiegelachse im Kreuzschnitt: immer 0,10 m rechts des
-    aeusserst rechten Punktes von Profil A (=> ca. 20 cm Luecke zwischen
-    A und dem gespiegelten B)."""
-    xE = profil_a.ausdehnung().xMaximum() + abstand_m
-    log(f"Spiegelachse Standard: x_E = xmax(A) + {abstand_m:.2f} m = {xE:.4f} m")
+def _raster_rechts(profil):
+    """Rechter Rand des Orthobilds (Raster) eines Profils, sonst None."""
+    if profil.raster_layer is not None:
+        e = profil.raster_layer.extent()
+        if _rect_gueltig(e):
+            return e.xMaximum()
+    if profil.raster:
+        gt = profil.raster["geotransform"]
+        return gt[0] + profil.raster["breite"] * gt[1]
+    return None
+
+
+def spiegelachse_standard(profil_a, profil_b=None, abstand_m=0.10):
+    """Standard-Spiegelachse im Kreuzschnitt: x_E = (rechterRand(A) +
+    rechterRand(B)) / 2 + 0,10 m (Basis: Orthobild/Raster-Rand, nicht die
+    Beschriftungs-Ausdehnung). Dadurch liegt die Achse 10 cm rechts des
+    rechten Punktes von A und das gespiegelte B endet 10 cm links der Achse
+    -> Luecke zwischen A und gespiegeltem B = exakt 2*0,10 m = 20 cm."""
+    ra = _raster_rechts(profil_a)
+    if ra is None:
+        ra = profil_a.ausdehnung().xMaximum()
+    if profil_b is not None:
+        rb = _raster_rechts(profil_b)
+        if rb is None:
+            rb = profil_b.ausdehnung().xMaximum()
+    else:
+        rb = ra
+    xE = (ra + rb) / 2.0 + abstand_m
+    log(
+        f"Spiegelachse Standard: rechter Rand A={ra:.4f} m, B={rb:.4f} m -> "
+        f"x_E = (A+B)/2 + {abstand_m:.2f} m = {xE:.4f} m (Luecke A-B = 20 cm)"
+    )
     return xE
 
 
@@ -840,23 +888,27 @@ def _raster_grenzen(xmin, xmax, ymin, ymax, rand_m=0.10):
 
 
 def _koordinatenraster_geometrie(x0, x1, y0, y1, tick_m=0.10, label_m=0.50,
-                                 tick_len=0.05, label_abstand=0.08):
-    """Nur X- und Y-Achse mit Ticks (alle tick_m) und Beschriftungen (alle label_m).
-    Rueckgabe: (linien, beschriftungen); linien = [((x,y),(x,y)), ...],
-    beschriftungen = [(x, y, text), ...]."""
+                                 subtick_len=0.04, tick_len=0.08, label_abstand=0.08):
+    """Nur X- und Y-Achse mit Sub-Ticks (alle tick_m = 0,10 m, kurz) und
+    Haupt-Ticks + Beschriftung (alle label_m = 0,50 m, laenger) - wie das
+    Original-Koordinatenraster. Rueckgabe: (linien, beschriftungen)."""
     linien = [((x0, y0), (x1, y0)), ((x0, y0), (x0, y1))]
     beschriftungen = []
     n = int(round((x1 - x0) / tick_m))
     for i in range(n + 1):
         x = round(x0 + i * tick_m, 6)
-        linien.append(((x, y0), (x, y0 - tick_len)))
-        if abs(x / label_m - round(x / label_m)) < 1e-9:
+        haupt = abs(x / label_m - round(x / label_m)) < 1e-9
+        laenge = tick_len if haupt else subtick_len
+        linien.append(((x, y0), (x, y0 - laenge)))
+        if haupt:
             beschriftungen.append((x, y0 - label_abstand, f"{x:.2f}"))
     m = int(round((y1 - y0) / tick_m))
     for j in range(m + 1):
         y = round(y0 + j * tick_m, 6)
-        linien.append(((x0, y), (x0 - tick_len, y)))
-        if abs(y / label_m - round(y / label_m)) < 1e-9:
+        haupt = abs(y / label_m - round(y / label_m)) < 1e-9
+        laenge = tick_len if haupt else subtick_len
+        linien.append(((x0, y), (x0 - laenge, y)))
+        if haupt:
             beschriftungen.append((x0 - label_abstand, y, f"{y:.2f}"))
     return linien, beschriftungen
 
