@@ -57,16 +57,6 @@ class DialogEingabe(QDialog):
             "(innerhalb eines Ordners zusaetzlich Strg/Ctrl halten)."
         ))
 
-        ordner_zeile = QHBoxLayout()
-        self.ordner_edit = QLineEdit()
-        self.ordner_edit.setPlaceholderText("Oder Ordner (rekursiv) ...")
-        self.ordner_edit.setReadOnly(True)
-        self.ordner_button = QPushButton("Ordner ...")
-        self.ordner_button.clicked.connect(self.ordner_waehlen)
-        ordner_zeile.addWidget(self.ordner_edit)
-        ordner_zeile.addWidget(self.ordner_button)
-        quell_layout.addLayout(ordner_zeile)
-
         self.info_label = QLabel("Noch keine Quelle gewaehlt.")
         quell_layout.addWidget(self.info_label)
         layout.addWidget(quell_box)
@@ -115,22 +105,11 @@ class DialogEingabe(QDialog):
                 if p not in vorhanden:
                     self._dateien.append(p)
             self._dateien = sorted(self._dateien)
-            self.ordner_edit.clear()
             self._aktualisieren()
 
     def dateien_zuruecksetzen(self):
         self._dateien = []
         self._aktualisieren()
-
-    def ordner_waehlen(self):
-        ordner = QFileDialog.getExistingDirectory(
-            self, "Ordner mit Profil-Projekten waehlen", ""
-        )
-        if ordner:
-            self._dateien = qgz_in_ordner_rekursiv(ordner)
-            self.datei_edit.clear()
-            self.ordner_edit.setText(ordner)
-            self._aktualisieren()
 
     def ziel_waehlen(self):
         ordner = QFileDialog.getExistingDirectory(self, "Zielordner waehlen", "")

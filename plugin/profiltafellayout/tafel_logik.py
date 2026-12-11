@@ -167,8 +167,41 @@ def gdal_raster_info(raster_pfad):
             "datentyp": gdal.GetDataTypeName(band.DataType),
             "farbinterp": band.GetColorInterpretation(),
         })
+    info["sichtbar"] = _sichtbarer_bereich(ds)
     ds = None
     return info
+
+
+def _sichtbarer_bereich(ds):
+    """Bounding Box der nicht-transparenten Pixel (Alpha-Band bzw. Mask-Band).
+
+    Ortho-VRTs haben oft einen transparenten nodata-Rand — der sichtbare
+    Bildumriss liegt dann innerhalb der Datei-Geotransform. Rueckgabe:
+    (xOff, yOff, breite, hoehe) oder None.
+    """
+    try:
+        import numpy as np
+    except ImportError:
+        return None
+    arr = None
+    for i in range(1, ds.RasterCount + 1):
+        band = ds.GetRasterBand(i)
+        if band.GetColorInterpretation() == 6:  # Alpha
+            arr = band.ReadAsArray()
+            break
+    if arr is None:
+        arr = ds.GetRasterBand(1).GetMaskBand().ReadAsArray()
+    if arr is None:
+        return None
+    mask = arr > 0
+    if not mask.any():
+        return None
+    ys, xs = np.nonzero(mask)
+    x0, y0 = int(xs.min()), int(ys.min())
+    w = int(xs.max()) - x0 + 1
+    h = int(ys.max()) - y0 + 1
+    log(f"  sichtbarer Bereich (Alpha/Maske): xOff={x0} yOff={y0} {w}x{h} von {ds.RasterXSize}x{ds.RasterYSize}")
+    return (x0, y0, w, h)
 
 
 def _kombiniere(a, b):
@@ -457,9 +490,16 @@ _FARBINTERP = {
 }
 
 
-def vrt_schreiben(ziel_vrt, raster_info, ulx, pixel_w, uly, pixel_h):
-    w = raster_info["breite"]
-    h = raster_info["hoehe"]
+def vrt_schreiben(ziel_vrt, raster_info, ulx, pixel_w, uly, pixel_h, src_rect=None):
+    """Schreibt NEUE VRT-XML. src_rect = (xOff, yOff, w, h) im Quellbild (sichtbarer
+    Bereich bei transparentem Rand); GeoTransform bezieht sich auf die linke obere
+    Ecke des src_rect (bereits vom Aufrufer verschoben/gespiegelt)."""
+    if src_rect is not None:
+        xoff, yoff, w, h = src_rect
+    else:
+        xoff = yoff = 0
+        w = raster_info["breite"]
+        h = raster_info["hoehe"]
     gt = f"{ulx}, {pixel_w}, 0, {uly}, 0, {pixel_h}"
     teile = [
         f'<VRTDataset rasterXSize="{w}" rasterYSize="{h}">',
@@ -479,7 +519,7 @@ def vrt_schreiben(ziel_vrt, raster_info, ulx, pixel_w, uly, pixel_h):
         )
         teile.append(f"      <SourceBand>{i}</SourceBand>")
         teile.append(
-            f'      <SrcRect xOff="0" yOff="0" xSize="{w}" ySize="{h}"/>'
+            f'      <SrcRect xOff="{xoff}" yOff="{yoff}" xSize="{w}" ySize="{h}"/>'
         )
         teile.append(
             f'      <DstRect xOff="0" yOff="0" xSize="{w}" ySize="{h}"/>'
@@ -589,6 +629,14 @@ def tafel_exportieren(profil_zuordnungen, zielordner, spiegeln=None, x_null=None
 
         if profil.raster:
             ulx, pw, _rx, uly, _ry, ph = profil.raster["geotransform"]
+            src_rect = None
+            sicht = profil.raster.get("sichtbar")
+            if sicht is not None:
+                # transparenten Rand abschneiden: GT auf sichtbaren Bereich verschieben
+                xoff, yoff, sw, sh = sicht
+                ulx = ulx + xoff * pw
+                uly = uly + yoff * ph
+                src_rect = sicht
             if spiegeln_x is not None:
                 ulx = 2.0 * spiegeln_x - ulx
                 pw = -pw
@@ -598,8 +646,8 @@ def tafel_exportieren(profil_zuordnungen, zielordner, spiegeln=None, x_null=None
                 zielordner, f"{profil.name}_layout.vrt"
             )
             guard_ziel_vs_quelle(vrt_pfad, profil.quell_pfade())
-            vrt_schreiben(vrt_pfad, profil.raster, ulx, pw, uly, ph)
-            log(f"  geschrieben: {vrt_pfad} (GeoTransform: {ulx:.3f}, {pw:.6f}, 0, {uly:.3f}, 0, {ph:.6f})")
+            vrt_schreiben(vrt_pfad, profil.raster, ulx, pw, uly, ph, src_rect=src_rect)
+            log(f"  geschrieben: {vrt_pfad} (GeoTransform: {ulx:.3f}, {pw:.6f}, 0, {uly:.3f}, 0, {ph:.6f}, src_rect={src_rect})")
             rl = QgsRasterLayer(vrt_pfad, profil.name, "gdal")
             if rl.isValid():
                 out.addMapLayer(rl, False)
