@@ -536,48 +536,39 @@ def berechne_layout_nebeneinander(profile, zellen, reihen, spalten, luecke_m=Non
     """Zellen: Liste (zeilenweise) mit Profil-Index oder None.
 
     Rueckgabe: Liste (profil, dx, dy) in Zellen-Reihenfolge.
-    Profile einer Zeile: gleiche Oberkante (ymax = Hoehe m NHN),
-    Zeilen stapeln nach unten. Nur Verschiebung, nie Drehung.
+    Regel (Nutzer-Vorgabe): ERSTES Profil bleibt 1:1 (dx=0, dy=0), alle anderen
+    werden NUR in X verschoben (nebeneinander mit Luecke), dy bleibt IMMER 0 —
+    Y ist in den Quelldaten bereits die Hoehe m NHN. Nur Verschiebung, nie Drehung.
     """
     ausdehnungen = [p.ausdehnung() for p in profile]
-    referenzen = [p.referenz_ausdehnung() for p in profile]
     breite = [e.width() for e in ausdehnungen]
     mittel_breite = sum(breite) / len(breite)
     if luecke_m is None:
         luecke = max(0.5, 0.10 * mittel_breite)  # horizontal: 10 % mittlere Breite, mind. 0,5 m
-        luecke_y = 0.1                            # vertikal: kleiner Abstand, keine Ueberlappung
+        luecke_y = 0.1
     else:
         luecke = float(luecke_m)
         luecke_y = float(luecke_m)
-    log(f"Layout-Regeln: luecke_x={luecke:.3f} m, luecke_y={luecke_y:.3f} m")
+    log(f"Layout-Regeln: luecke_x={luecke:.3f} m, luecke_y={luecke_y:.3f} m, dy=0 (Y=NHN bleibt)")
 
     ergebnis = []
-    oberkante = None  # wird pro Zeile aus dem ERSTEN Profil der Zeile gesetzt (NHN)
+    erstes = True
     for r in range(reihen):
-        row_idx = [zellen[r * spalten + c] for c in range(spalten)]
-        row_refs = [referenzen[i] for i in row_idx if i is not None]
-        if not row_refs:
-            for _ in range(spalten):
-                ergebnis.append(None)
-            continue
-        if oberkante is None:
-            oberkante = row_refs[0].yMaximum()  # NHN des ersten Profils der Zeile
-        zeilen_hoehe = 0.0
         cursor_x = 0.0
         for c in range(spalten):
-            idx = row_idx[c]
+            idx = zellen[r * spalten + c]
             if idx is None:
                 ergebnis.append(None)
                 continue
             e = ausdehnungen[idx]
-            ref = referenzen[idx]
-            dx = cursor_x - e.xMinimum()
-            dy = oberkante - ref.yMaximum()  # gleiche Hoehe (NHN) ueber Raster-Referenz
+            if erstes:
+                dx, dy = 0.0, 0.0  # erstes Profil 1:1 uebernehmen
+                erstes = False
+            else:
+                dx = cursor_x - e.xMinimum()  # nur X-Verschiebung
+                dy = 0.0                      # Y bleibt gleich
             ergebnis.append((profile[idx], dx, dy))
             cursor_x += e.width() + luecke
-            # volle Ausdehnung inkl. Beschriftungen -> keine Ueberlappung der Zeilen
-            zeilen_hoehe = max(zeilen_hoehe, e.height())
-        oberkante = oberkante - zeilen_hoehe - luecke_y
     return ergebnis
 
 
