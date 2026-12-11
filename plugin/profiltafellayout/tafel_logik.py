@@ -14,13 +14,14 @@ import os
 from xml.sax.saxutils import escape
 
 from qgis.PyQt.QtCore import QVariant
-from qgis.PyQt.QtGui import QTransform
+from qgis.PyQt.QtGui import QTransform, QColor
 from qgis.core import (
     QgsProject, QgsVectorLayer, QgsRasterLayer, QgsMemoryProviderUtils,
     QgsFeature, QgsGeometry, QgsCoordinateReferenceSystem, QgsRectangle,
     QgsVectorLayerExporter, QgsWkbTypes, QgsVectorFileWriter,
     QgsCoordinateTransformContext, QgsCoordinateTransform,
-    QgsFields, QgsField, QgsPointXY,
+    QgsFields, QgsField, QgsPointXY, QgsPalLayerSettings,
+    QgsVectorLayerSimpleLabeling, QgsMapLayerStyle,
 )
 
 # API-Audit QGIS 3.44 (Qt6): Enums sind scoped.
@@ -668,12 +669,15 @@ def berechne_layout_nebeneinander(profile, zellen, reihen, spalten, luecke_m=Non
     return ergebnis
 
 
-def tafel_exportieren(profil_zuordnungen, zielordner, spiegeln=None, x_null=None):
+def tafel_exportieren(profil_zuordnungen, zielordner, spiegeln=None, x_null=None,
+                     koordinatenraster=False):
     """Exportiert alle Profile als *_layout.shp / *_layout.vrt + Tafel.qgz.
 
     profil_zuordnungen: Liste (ProfilQuelle, dx, dy) oder None.
     spiegeln: None oder dict {profil_name: x_E}; x_null: None oder x_E
     (X = 0 in E nach der Spiegelung).
+    koordinatenraster: True -> zusaetzlich Achsen/Ticks/Beschriftungen als
+    NEUE Layer (Koordinatenraster_layout.shp + Koordinatenraster_Beschriftung_layout.shp).
     """
     os.makedirs(zielordner, exist_ok=True)
     zielordner = os.path.abspath(zielordner)
@@ -734,11 +738,34 @@ def tafel_exportieren(profil_zuordnungen, zielordner, spiegeln=None, x_null=None
                 out.addMapLayer(rl, False)
                 gruppe.addLayer(rl)
 
-    tafel_pfad = os.path.join(zielordner, "Tafel.qgz")
     alle_quellen = []
     for eintrag in profil_zuordnungen:
         if eintrag is not None:
             alle_quellen.extend(eintrag[0].quell_pfade())
+
+    if koordinatenraster:
+        xs, ys = [], []
+        for eintrag in profil_zuordnungen:
+            if eintrag is None:
+                continue
+            profil, dx, dy = eintrag
+            sx = spiegeln.get(profil.name) if spiegeln else None
+            if x_null is not None:
+                dx = dx - x_null
+            e = profil.ausdehnung()
+            xs.extend([transf_punkt(e.xMinimum(), sx, dx), transf_punkt(e.xMaximum(), sx, dx)])
+            ys.extend([e.yMinimum() + dy, e.yMaximum() + dy])
+        if xs and ys:
+            lin_pfad, lab_pfad = koordinatenraster_exportieren(
+                zielordner, min(xs), max(xs), min(ys), max(ys), alle_quellen
+            )
+            for pfad, name in ((lin_pfad, "Koordinatenraster"), (lab_pfad, "Koordinatenraster_Beschriftung")):
+                vl = QgsVectorLayer(pfad, name, "ogr")
+                if vl.isValid():
+                    out.addMapLayer(vl, False)
+                    gruppe.addLayer(vl)
+
+    tafel_pfad = os.path.join(zielordner, "Tafel.qgz")
     guard_ziel_vs_quelle(tafel_pfad, alle_quellen)
     if not out.write(tafel_pfad):
         raise Exception(f"Tafel.qgz konnte nicht geschrieben werden: {tafel_pfad}")
@@ -785,3 +812,130 @@ def hinweis_exportieren(text, x, y, zielordner, quell_pfade):
     return _punkt_layer_exportieren(
         "Spiegelhinweis", "text", [(x, y, text)], zielordner, quell_pfade
     )
+
+
+def spiegelachse_standard(profil_a, abstand_m=0.10):
+    """Standard-Spiegelachse im Kreuzschnitt: immer 0,10 m rechts des
+    aeusserst rechten Punktes von Profil A (=> ca. 20 cm Luecke zwischen
+    A und dem gespiegelten B)."""
+    xE = profil_a.ausdehnung().xMaximum() + abstand_m
+    log(f"Spiegelachse Standard: x_E = xmax(A) + {abstand_m:.2f} m = {xE:.4f} m")
+    return xE
+
+
+def _raster_grenzen(xmin, xmax, ymin, ymax, rand_m=0.10):
+    """Achsen-Grenzen auf 10-cm-Werte runden; X-Achse geht rand_m (10 cm)
+    ueber den Extent hinaus und endet auf einem 10-cm-Wert."""
+    import math
+    x0 = math.floor(round(xmin, 6) * 10.0) / 10.0
+    x1 = math.ceil(round(xmax + rand_m, 6) * 10.0) / 10.0
+    y0 = math.floor(round(ymin, 6) * 10.0) / 10.0
+    y1 = math.ceil(round(ymax, 6) * 10.0) / 10.0
+    return x0, x1, y0, y1
+
+
+def _koordinatenraster_geometrie(x0, x1, y0, y1, tick_m=0.10, label_m=0.50,
+                                 tick_len=0.05, label_abstand=0.08):
+    """Nur X- und Y-Achse mit Ticks (alle tick_m) und Beschriftungen (alle label_m).
+    Rueckgabe: (linien, beschriftungen); linien = [((x,y),(x,y)), ...],
+    beschriftungen = [(x, y, text), ...]."""
+    linien = [((x0, y0), (x1, y0)), ((x0, y0), (x0, y1))]
+    beschriftungen = []
+    n = int(round((x1 - x0) / tick_m))
+    for i in range(n + 1):
+        x = round(x0 + i * tick_m, 6)
+        linien.append(((x, y0), (x, y0 - tick_len)))
+        if abs(x / label_m - round(x / label_m)) < 1e-9:
+            beschriftungen.append((x, y0 - label_abstand, f"{x:.2f}"))
+    m = int(round((y1 - y0) / tick_m))
+    for j in range(m + 1):
+        y = round(y0 + j * tick_m, 6)
+        linien.append(((x0, y), (x0 - tick_len, y)))
+        if abs(y / label_m - round(y / label_m)) < 1e-9:
+            beschriftungen.append((x0 - label_abstand, y, f"{y:.2f}"))
+    return linien, beschriftungen
+
+
+def _style_schreiben(mem, qml_pfad):
+    """Aktuellen Style des Memory-Layers als .qml schreiben (QGIS-3.44-API)."""
+    try:
+        style = QgsMapLayerStyle()
+        style.readFromLayer(mem)
+        xml = style.xmlData()
+        if xml:
+            with open(qml_pfad, "w", encoding="utf-8") as fh:
+                fh.write(xml)
+            return True
+    except Exception as fehler:
+        log(f"  Style fuer Zusatzlayer fehlgeschlagen: {fehler}")
+    return False
+
+
+def koordinatenraster_exportieren(zielordner, xmin, xmax, ymin, ymax, quell_pfade,
+                                   tick_m=0.10, label_m=0.50):
+    """Automatisches Koordinatenraster (nur X-/Y-Achse mit Ticks + Beschriftung,
+    wie das Originalraster von Profil A) als NEUE Dateien im Zielordner.
+    X-Achse geht 10 cm ueber den Extent hinaus und endet auf einem 10-cm-Wert."""
+    x0, x1, y0, y1 = _raster_grenzen(xmin, xmax, ymin, ymax)
+    linien, labels = _koordinatenraster_geometrie(x0, x1, y0, y1, tick_m, label_m)
+    log(
+        f"Koordinatenraster: X {x0:.2f}..{x1:.2f} m (endet auf 10-cm-Wert, +10 cm ueber Extent), "
+        f"Y {y0:.2f}..{y1:.2f} m, Ticks alle {tick_m:.2f} m, Beschriftung alle {label_m:.2f} m, "
+        f"{len(linien)} Linien, {len(labels)} Beschriftungen"
+    )
+    crs = QgsCoordinateReferenceSystem(EPSG)
+
+    mem_lin = QgsMemoryProviderUtils.createMemoryLayer(
+        "Koordinatenraster", QgsFields(), _GEOMETRY_LINE, crs
+    )
+    if not mem_lin.isValid():
+        raise Exception("Memory-Layer ungueltig: Koordinatenraster")
+    feats = []
+    for (a, b) in linien:
+        f = QgsFeature(mem_lin.fields())
+        f.setGeometry(QgsGeometry.fromPolyline([QgsPointXY(a[0], a[1]), QgsPointXY(b[0], b[1])]))
+        feats.append(f)
+    mem_lin.dataProvider().addFeatures(feats)
+    mem_lin.updateExtents()
+    try:
+        sym = mem_lin.renderer().symbol()
+        sym.setColor(QColor(0, 0, 0))
+        sym.setWidth(0.30)
+    except Exception as fehler:
+        log(f"  Linien-Style nicht setzbar: {fehler}")
+    lin_pfad = os.path.join(zielordner, "Koordinatenraster_layout.shp")
+    guard_ziel_vs_quelle(lin_pfad, quell_pfade)
+    shp_exportieren(mem_lin, lin_pfad, crs)
+    _style_schreiben(mem_lin, os.path.splitext(lin_pfad)[0] + ".qml")
+    log(f"  geschrieben: {lin_pfad}")
+
+    felder = QgsFields()
+    felder.append(QgsField("text", _QV_STRING, len=32))
+    mem_lab = QgsMemoryProviderUtils.createMemoryLayer(
+        "Koordinatenraster_Beschriftung", felder, _WKB_POINT, crs
+    )
+    if not mem_lab.isValid():
+        raise Exception("Memory-Layer ungueltig: Koordinatenraster_Beschriftung")
+    feats = []
+    for x, y, text in labels:
+        f = QgsFeature(felder)
+        f.setAttribute("text", text)
+        f.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(x, y)))
+        feats.append(f)
+    mem_lab.dataProvider().addFeatures(feats)
+    mem_lab.updateExtents()
+    try:
+        s = QgsPalLayerSettings()
+        s.fieldName = "text"
+        s.isExpression = False
+        s.placement = QgsPalLayerSettings.Placement.AbovePoint if hasattr(QgsPalLayerSettings, "Placement") else 0
+        mem_lab.setLabeling(QgsVectorLayerSimpleLabeling(s))
+        mem_lab.setLabelsEnabled(True)
+    except Exception as fehler:
+        log(f"  Labeling nicht setzbar: {fehler}")
+    lab_pfad = os.path.join(zielordner, "Koordinatenraster_Beschriftung_layout.shp")
+    guard_ziel_vs_quelle(lab_pfad, quell_pfade)
+    shp_exportieren(mem_lab, lab_pfad, crs)
+    _style_schreiben(mem_lab, os.path.splitext(lab_pfad)[0] + ".qml")
+    log(f"  geschrieben: {lab_pfad}")
+    return lin_pfad, lab_pfad
