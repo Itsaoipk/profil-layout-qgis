@@ -286,27 +286,52 @@ class ProfilQuelle:
                     self.raster = gdal_raster_info(pfad)
                     gt0 = self.raster["geotransform"]
                     log(f"  DIAG2 Datei-GT '{os.path.basename(pfad)}': ulx={gt0[0]:.4f} pw={gt0[1]:.6f} uly={gt0[3]:.4f} ph={gt0[5]:.6f} size={self.raster['breite']}x{self.raster['hoehe']}")
-                    # VRT-Georeferenz = ORIGINAL Datei-GT (gdal) — exakt die
-                    # Georeferenz, mit der QGIS den Quell-Rasterlayer rendert.
-                    # NIEMALS aus Layer-Extent + layer.width()/height() neu bauen:
-                    # dadurch wuerde die Pixelmatrix relativ zu ihrer Definition
-                    # verschoben (transparenter Alpha/Nodata-Rand gehoert zur
-                    # Rasterdefinition und darf nicht abgeschnitten werden).
-                    # Nur wenn die Datei-GT ungueltig (NaN) ist: Layer-Extent-Fallback.
-                    e = self.raster_layer.extent()
-                    lw = self.raster_layer.width()
-                    lh = self.raster_layer.height()
-                    if any(v != v for v in gt0):  # NaN in Datei-GT
-                        if _rect_gueltig(e) and lw > 0 and lh > 0:
-                            self.raster["geotransform"] = (
-                                e.xMinimum(), e.width() / lw, 0.0,
-                                e.yMaximum(), 0.0, -e.height() / lh,
+                    # MASGEBLICH ist die Georeferenz, die QGIS fuer den Layer
+                    # TATSaeCHLICH rendert = Provider-Extent + Provider-Pixelgroesse.
+                    # Datei-GT (gdal) kann davon abweichen (beobachtet: Layer
+                    # groesser als Datei, oben/rechts deckungsgleich) - genau diese
+                    # Differenz ist der Ortho-Versatz in der Tafel. Deshalb wird
+                    # die Export-Georeferenz an der PROVIDER-Georeferenz verankert.
+                    gt_render = gt0
+                    try:
+                        prov = self.raster_layer.dataProvider()
+                        px, py = prov.xSize(), prov.ySize()
+                        pe = prov.extent()
+                        le = self.raster_layer.extent()
+                        lw = self.raster_layer.width()
+                        lh = self.raster_layer.height()
+                        log(
+                            f"  DIAG3 '{os.path.basename(pfad)}': provider {px}x{py}px "
+                            f"extent=({pe.xMinimum():.4f}, {pe.yMinimum():.4f}, {pe.xMaximum():.4f}, {pe.yMaximum():.4f}) | "
+                            f"layer {lw}x{lh}px extent=({le.xMinimum():.4f}, {le.yMinimum():.4f}, {le.xMaximum():.4f}, {le.yMaximum():.4f}) | "
+                            f"datei {self.raster['breite']}x{self.raster['hoehe']} GT=({gt0[0]:.4f}, {gt0[1]:.6f}, 0, {gt0[3]:.4f}, 0, {gt0[5]:.6f})"
+                        )
+                        if _rect_gueltig(pe) and px > 0 and py > 0:
+                            gt_render = (
+                                pe.xMinimum(), pe.width() / px, 0.0,
+                                pe.yMaximum(), 0.0, -pe.height() / py,
                             )
-                            log("  Datei-GT ungueltig (NaN) - Fallback auf Layer-Extent.")
-                        else:
-                            log("  Datei-GT ungueltig (NaN) und Layer-Extent ungueltig - Datei-GT bleibt.")
-                    else:
-                        log(f"  Raster-Georeferenz = Datei-GT bleibt: ulx={gt0[0]:.4f} pw={gt0[1]:.6f} uly={gt0[3]:.4f} ph={gt0[5]:.6f} (Layer {lw}x{lh}px nur DIAG)")
+                        elif any(v != v for v in gt0):  # NaN in Datei-GT
+                            if _rect_gueltig(le) and lw > 0 and lh > 0:
+                                gt_render = (
+                                    le.xMinimum(), le.width() / lw, 0.0,
+                                    le.yMaximum(), 0.0, -le.height() / lh,
+                                )
+                    except Exception as diag_fehler:
+                        log(f"  DIAG3 fehlgeschlagen: {diag_fehler}")
+                    self.raster["gt_render"] = gt_render
+                    if pfad.lower().endswith(".vrt"):
+                        try:
+                            with open(pfad, "r", encoding="utf-8", errors="replace") as fh:
+                                kopf = fh.read(800).replace("\n", " ")
+                            log(f"  DIAG3 VRT-XML-Kopf: {kopf}")
+                        except Exception as diag_fehler:
+                            log(f"  DIAG3 VRT-Kopf nicht lesbar: {diag_fehler}")
+                    log(
+                        f"  Raster-Georeferenz fuer Export (gt_render, provider-verankert): "
+                        f"ulx={gt_render[0]:.4f} pw={gt_render[1]:.6f} uly={gt_render[3]:.4f} ph={gt_render[5]:.6f} "
+                        f"(Datei-GT bleibt fuer Ausdehnung: ulx={gt0[0]:.4f} uly={gt0[3]:.4f})"
+                    )
         log(
             f"Profil geladen: {self.name} ({len(self.vektor_layer)} Vektorlayer, "
             f"Raster: {self.raster['pfad'] if self.raster else 'nicht gefunden/lesbar'})"
@@ -554,6 +579,29 @@ def vrt_schreiben(ziel_vrt, raster_info, ulx, pixel_w, uly, pixel_h, src_rect=No
     return ziel_vrt
 
 
+def vrt_aus_roh_schreiben(ziel_vrt, roh_vrt, ulx, pixel_w, uly, pixel_h):
+    """Kopiert die ORIGINAL-VRT-XML und patcht NUR die <GeoTransform>
+    (ulx/uly bereits verschoben/gespiegelt vom Aufrufer; pw/ph bleiben wie
+    in der Quelle). Pixelmatrix, Baender, SrcRect usw. bleiben byte-identisch
+    zur Quelldatei - exakt das, was QGIS im Ausgangsprojekt rendert, nur um
+    dx/dy verschoben. Niemals bestehende VRTs patchen: nur NEUE Datei schreiben.
+    """
+    import re
+    with open(roh_vrt, "r", encoding="utf-8", errors="replace") as fh:
+        xml = fh.read()
+    gt_neu = f"{ulx}, {pixel_w}, 0, {uly}, 0, {pixel_h}"
+    xml_neu, n = re.subn(
+        r"<GeoTransform>[^<]*</GeoTransform>",
+        "<GeoTransform>" + gt_neu + "</GeoTransform>",
+        xml, count=1,
+    )
+    if n == 0:
+        raise Exception(f"keine <GeoTransform> in Quell-VRT gefunden: {roh_vrt}")
+    with open(ziel_vrt, "w", encoding="utf-8") as fh:
+        fh.write(xml_neu)
+    return ziel_vrt
+
+
 def berechne_layout_nebeneinander(profile, zellen, reihen, spalten, luecke_m=None):
     """Zellen: Liste (zeilenweise) mit Profil-Index oder None.
 
@@ -641,8 +689,8 @@ def tafel_exportieren(profil_zuordnungen, zielordner, spiegeln=None, x_null=None
                 gruppe.addLayer(vl)
 
         if profil.raster:
-            ulx, pw, _rx, uly, _ry, ph = profil.raster["geotransform"]
-            src_rect = None  # kein Crop: Datei-GT bleibt, nur um dx/dy verschoben
+            gt = profil.raster.get("gt_render") or profil.raster["geotransform"]
+            ulx, pw, _rx, uly, _ry, ph = gt
             if spiegeln_x is not None:
                 ulx = 2.0 * spiegeln_x - ulx
                 pw = -pw
@@ -652,8 +700,13 @@ def tafel_exportieren(profil_zuordnungen, zielordner, spiegeln=None, x_null=None
                 zielordner, f"{profil.name}_layout.vrt"
             )
             guard_ziel_vs_quelle(vrt_pfad, profil.quell_pfade())
-            vrt_schreiben(vrt_pfad, profil.raster, ulx, pw, uly, ph, src_rect=src_rect)
-            log(f"  geschrieben: {vrt_pfad} (GeoTransform: {ulx:.3f}, {pw:.6f}, 0, {uly:.3f}, 0, {ph:.6f}, src_rect={src_rect})")
+            roh = profil.raster["pfad"]
+            if roh.lower().endswith(".vrt") and os.path.exists(roh):
+                vrt_aus_roh_schreiben(vrt_pfad, roh, ulx, pw, uly, ph)
+                log(f"  geschrieben (Roh-VRT kopiert, nur GeoTransform gepatcht): {vrt_pfad} (GeoTransform: {ulx:.4f}, {pw:.6f}, 0, {uly:.4f}, 0, {ph:.6f})")
+            else:
+                vrt_schreiben(vrt_pfad, profil.raster, ulx, pw, uly, ph, src_rect=None)
+                log(f"  geschrieben: {vrt_pfad} (GeoTransform: {ulx:.4f}, {pw:.6f}, 0, {uly:.4f}, 0, {ph:.6f}, src_rect=None)")
             rl = QgsRasterLayer(vrt_pfad, profil.name, "gdal")
             if rl.isValid():
                 out.addMapLayer(rl, False)
