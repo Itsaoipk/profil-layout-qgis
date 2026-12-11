@@ -537,17 +537,17 @@ _FARBINTERP = {
 }
 
 
-def vrt_schreiben(ziel_vrt, raster_info, ulx, pixel_w, uly, pixel_h, src_rect=None):
-    """Schreibt NEUE VRT-XML. src_rect = (xOff, yOff, w, h) im Quellbild (sichtbarer
-    Bereich bei transparentem Rand); GeoTransform bezieht sich auf die linke obere
-    Ecke des src_rect (bereits vom Aufrufer verschoben/gespiegelt)."""
+def vrt_schreiben(ziel_vrt, raster_info, gt_neu, src_rect=None):
+    """Schreibt NEUE VRT-XML (nur fuer Nicht-VRT-Quellen). gt_neu = vollstaendige
+    6-Werte-GeoTransform (bereits vom Aufrufer verschoben/gespiegelt, inkl.
+    Rotationstermen). src_rect = (xOff, yOff, w, h) im Quellbild."""
     if src_rect is not None:
         xoff, yoff, w, h = src_rect
     else:
         xoff = yoff = 0
         w = raster_info["breite"]
         h = raster_info["hoehe"]
-    gt = f"{ulx}, {pixel_w}, 0, {uly}, 0, {pixel_h}"
+    gt = ", ".join(repr(float(v)) for v in gt_neu)
     teile = [
         f'<VRTDataset rasterXSize="{w}" rasterYSize="{h}">',
         f"  <SRS>{EPSG}</SRS>",
@@ -579,24 +579,50 @@ def vrt_schreiben(ziel_vrt, raster_info, ulx, pixel_w, uly, pixel_h, src_rect=No
     return ziel_vrt
 
 
-def vrt_aus_roh_schreiben(ziel_vrt, roh_vrt, ulx, pixel_w, uly, pixel_h):
-    """Kopiert die ORIGINAL-VRT-XML und patcht NUR die <GeoTransform>
-    (ulx/uly bereits verschoben/gespiegelt vom Aufrufer; pw/ph bleiben wie
-    in der Quelle). Pixelmatrix, Baender, SrcRect usw. bleiben byte-identisch
-    zur Quelldatei - exakt das, was QGIS im Ausgangsprojekt rendert, nur um
-    dx/dy verschoben. Niemals bestehende VRTs patchen: nur NEUE Datei schreiben.
-    """
+def _gt_shift(gt, dx, dy, spiegeln_x=None):
+    """GeoTransform um (dx, dy) verschieben, optional vorher spiegeln x' = 2*xE - x.
+    ALLE sechs Werte bleiben erhalten (inkl. Rotationsterme gt[2]/gt[4]);
+    nur gt[0] und gt[3] werden geaendert - reine Translation, nie Drehung/Verzerrung."""
+    g = [float(v) for v in gt]
+    if spiegeln_x is not None:
+        g[0] = 2.0 * spiegeln_x - g[0]
+        g[1] = -g[1]
+        g[2] = -g[2]
+    g[0] += dx
+    g[3] += dy
+    return tuple(g)
+
+
+def vrt_aus_roh_schreiben(ziel_vrt, roh_vrt, gt_neu):
+    """Kopiert die ORIGINAL-VRT-XML und ersetzt NUR die <GeoTransform>
+    (gt_neu = vollstaendige 6-Werte-GT, bereits verschoben/gespiegelt vom Aufrufer).
+    Pixelmatrix, Baender, SrcRect/DstRect, Rotation bleiben byte-identisch zur
+    Quelldatei - exakt das, was QGIS im Ausgangsprojekt rendert, nur um dx/dy
+    verschoben. Relative SourceFilename werden gegen die Quell-VRT aufgeloest
+    (damit die Kopie im Zielordner weiter funktioniert). Niemals bestehende
+    VRTs patchen: nur NEUE Datei schreiben."""
     import re
     with open(roh_vrt, "r", encoding="utf-8", errors="replace") as fh:
         xml = fh.read()
-    gt_neu = f"{ulx}, {pixel_w}, 0, {uly}, 0, {pixel_h}"
+    gt_str = ", ".join(repr(float(v)) for v in gt_neu)
     xml_neu, n = re.subn(
         r"<GeoTransform>[^<]*</GeoTransform>",
-        "<GeoTransform>" + gt_neu + "</GeoTransform>",
+        "<GeoTransform>" + gt_str + "</GeoTransform>",
         xml, count=1,
     )
     if n == 0:
         raise Exception(f"keine <GeoTransform> in Quell-VRT gefunden: {roh_vrt}")
+    roh_dir = os.path.dirname(os.path.abspath(roh_vrt))
+
+    def _absolut(m):
+        rel = m.group(2)
+        if m.group(1) == "1" or m.group(1) == "":
+            return f'<SourceFilename relativeToVRT="0">{os.path.abspath(os.path.join(roh_dir, rel))}</SourceFilename>'
+        return m.group(0)
+
+    xml_neu = re.sub(
+        r'<SourceFilename relativeToVRT="([01])">([^<]+)</SourceFilename>', _absolut, xml_neu
+    )
     with open(ziel_vrt, "w", encoding="utf-8") as fh:
         fh.write(xml_neu)
     return ziel_vrt
@@ -689,24 +715,20 @@ def tafel_exportieren(profil_zuordnungen, zielordner, spiegeln=None, x_null=None
                 gruppe.addLayer(vl)
 
         if profil.raster:
-            gt = profil.raster.get("gt_render") or profil.raster["geotransform"]
-            ulx, pw, _rx, uly, _ry, ph = gt
-            if spiegeln_x is not None:
-                ulx = 2.0 * spiegeln_x - ulx
-                pw = -pw
-            ulx += dx
-            uly += dy
+            # MASGEBLICH: ORIGINAL Datei-GT der Layer-eigenen Quelldatei (alle 6
+            # Werte inkl. Rotation), nur um dx/dy verschoben / gespiegelt.
+            gt_neu = _gt_shift(profil.raster["geotransform"], dx, dy, spiegeln_x)
             vrt_pfad = os.path.join(
                 zielordner, f"{profil.name}_layout.vrt"
             )
             guard_ziel_vs_quelle(vrt_pfad, profil.quell_pfade())
             roh = profil.raster["pfad"]
             if roh.lower().endswith(".vrt") and os.path.exists(roh):
-                vrt_aus_roh_schreiben(vrt_pfad, roh, ulx, pw, uly, ph)
-                log(f"  geschrieben (Roh-VRT kopiert, nur GeoTransform gepatcht): {vrt_pfad} (GeoTransform: {ulx:.4f}, {pw:.6f}, 0, {uly:.4f}, 0, {ph:.6f})")
+                vrt_aus_roh_schreiben(vrt_pfad, roh, gt_neu)
+                log(f"  geschrieben (Roh-VRT kopiert, nur GeoTransform um dx={dx:.3f}/dy={dy:.3f} verschoben): {vrt_pfad} (GT: {gt_neu[0]:.4f}, {gt_neu[1]:.6f}, {gt_neu[2]:.2e}, {gt_neu[3]:.4f}, {gt_neu[4]:.2e}, {gt_neu[5]:.6f})")
             else:
-                vrt_schreiben(vrt_pfad, profil.raster, ulx, pw, uly, ph, src_rect=None)
-                log(f"  geschrieben: {vrt_pfad} (GeoTransform: {ulx:.4f}, {pw:.6f}, 0, {uly:.4f}, 0, {ph:.6f}, src_rect=None)")
+                vrt_schreiben(vrt_pfad, profil.raster, gt_neu, src_rect=None)
+                log(f"  geschrieben: {vrt_pfad} (GT: {gt_neu[0]:.4f}, {gt_neu[1]:.6f}, {gt_neu[2]:.2e}, {gt_neu[3]:.4f}, {gt_neu[4]:.2e}, {gt_neu[5]:.6f})")
             rl = QgsRasterLayer(vrt_pfad, profil.name, "gdal")
             if rl.isValid():
                 out.addMapLayer(rl, False)
