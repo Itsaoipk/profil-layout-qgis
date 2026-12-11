@@ -437,21 +437,44 @@ class ProfilQuelle:
 
 
 def _style_uebernehmen(clone, export_basis):
-    """ Uebernimmt den Layer-Style (.qml) in die exportierte Datei:
-    zuerst .qml-Sidecar neben der Quelle, sonst im Projekt eingebetteten Style exportieren."""
+    """ Uebernimmt den Layer-Style (.qml) in die exportierte Datei.
+
+    Reihenfolge:
+    1) .qml-Sidecar neben der Quelldatei (egal welcher Typ, meist .shp) kopieren.
+    2) QgsMapLayerStyle.readFromLayer + xmlData() - das ist die stabile
+       QGIS-3.44-API (exportNamedStyle erwartet seit 3.44 ein QDomDocument,
+       nicht mehr einen Pfad-String!).
+    3) Fallbacks saveNamedStyle/exportNamedStyle, jeweils geloggt.
+    """
     import shutil
+    qml_ziel = export_basis + ".qml"
     src = clone.source().split("|")[0]
-    if src.lower().endswith(".shp"):
-        qml_src = os.path.splitext(src)[0] + ".qml"
-        if os.path.exists(qml_src):
-            shutil.copyfile(qml_src, export_basis + ".qml")
-            log(f"  Style kopiert: {qml_src} -> {export_basis}.qml")
-            return
+    qml_src = os.path.splitext(src)[0] + ".qml"
+    if os.path.exists(qml_src):
+        shutil.copyfile(qml_src, qml_ziel)
+        log(f"  Style kopiert: {qml_src} -> {qml_ziel}")
+        return
     try:
-        clone.exportNamedStyle(export_basis + ".qml")
-        log(f"  Style exportiert: {export_basis}.qml")
+        from qgis.core import QgsMapLayerStyle
+        style = QgsMapLayerStyle()
+        style.readFromLayer(clone)
+        xml = style.xmlData()
+        if xml:
+            with open(qml_ziel, "w", encoding="utf-8") as fh:
+                fh.write(xml)
+            log(f"  Style exportiert (QgsMapLayerStyle.xmlData): {qml_ziel}")
+            return
     except Exception as fehler:
-        log(f"  Style NICHT uebernommen ({clone.name()}): {fehler}")
+        log(f"  QgsMapLayerStyle fehlgeschlagen ({clone.name()}): {fehler}")
+    for methode in ("saveNamedStyle", "exportNamedStyle"):
+        try:
+            getattr(clone, methode)(qml_ziel)
+            if os.path.exists(qml_ziel):
+                log(f"  Style exportiert ({methode}): {qml_ziel}")
+                return
+        except Exception as fehler:
+            log(f"  {methode} fehlgeschlagen ({clone.name()}): {fehler}")
+    log(f"  Style NICHT uebernommen ({clone.name()}): kein .qml-Sidecar und Export fehlgeschlagen")
 
 
 def shp_exportieren(mem, pfad, crs):
