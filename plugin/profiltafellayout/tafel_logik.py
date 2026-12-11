@@ -256,32 +256,25 @@ class ProfilQuelle:
                     # Georeferenz aus dem Rasterlayer-Extent des Projekts ableiten
                     # (Datei-VRT kann abweichende Georeferenz haben -> Versatz!).
                     # Fallback bleibt die Datei-Geotransform (z. B. bei NaN-Extent).
+                    # VRT-Georeferenz = Datei-Geotransform (gdal) der Layer-eigenen
+                    # Quelldatei — exakt das, was QGIS rendert. Layer-Extent nur
+                    # als Diagnose (DIAG) und Fallback, falls Datei-GT ungueltig.
                     e = self.raster_layer.extent()
-                    # Falls der Rasterlayer ein anderes CRS traegt als EPSG:25832,
-                    # Extent vor der VRT-Georeferenz nach EPSG:25832 transformieren,
-                    # sonst verrutscht das Orthobild gegen Punkte/Koordinatenraster.
-                    ziel_crs = QgsCoordinateReferenceSystem(EPSG)
-                    if rcrs and rcrs.isValid() and rcrs != ziel_crs:
-                        ct = QgsCoordinateTransform(
-                            rcrs, ziel_crs, self.projekt.transformContext()
-                        )
-                        e = ct.transformBoundingBox(e)
-                        log(f"  Raster-Extent nach CRS-Transform ({rcrs.authid()} -> {EPSG}): "
-                            f"({e.xMinimum():.3f}, {e.yMinimum():.3f}, {e.xMaximum():.3f}, {e.yMaximum():.3f})")
-                    w = self.raster["breite"]
-                    h = self.raster["hoehe"]
-                    if _rect_gueltig(e) and w > 0 and h > 0:
-                        self.raster["geotransform"] = (
-                            e.xMinimum(), e.width() / w, 0.0,
-                            e.yMaximum(), 0.0, -e.height() / h,
-                        )
+                    if _rect_gueltig(e):
                         log(
-                            f"  Raster-Georeferenz aus Layer-Extent: "
-                            f"ulx={e.xMinimum():.3f} uly={e.yMaximum():.3f} "
-                            f"pw={e.width() / w:.6f} ph={-e.height() / h:.6f}"
+                            f"  Raster-Layer-Extent (nur Referenz): "
+                            f"({e.xMinimum():.3f}, {e.yMinimum():.3f}, {e.xMaximum():.3f}, {e.yMaximum():.3f})"
                         )
-                    else:
-                        log("  Raster-Layer-Extent nicht nutzbar (NaN/null) - Datei-Geotransform bleibt.")
+                    gt = self.raster["geotransform"]
+                    if not (_rect_gueltig(QgsRectangle(gt[0], gt[3] + self.raster["hoehe"] * gt[5], gt[0] + self.raster["breite"] * gt[1], gt[3]))):
+                        log("  Datei-Geotransform ungueltig - Fallback auf Layer-Extent.")
+                        w = self.raster["breite"]
+                        h = self.raster["hoehe"]
+                        if _rect_gueltig(e) and w > 0 and h > 0:
+                            self.raster["geotransform"] = (
+                                e.xMinimum(), e.width() / w, 0.0,
+                                e.yMaximum(), 0.0, -e.height() / h,
+                            )
         log(
             f"Profil geladen: {self.name} ({len(self.vektor_layer)} Vektorlayer, "
             f"Raster: {self.raster['pfad'] if self.raster else 'nicht gefunden/lesbar'})"
@@ -354,15 +347,16 @@ class ProfilQuelle:
         return rect
 
     def referenz_ausdehnung(self):
-        """Referenz fuer die Hoehen-Ausrichtung: bevorzugt das Raster (Orthobild)
-        per gdal-Geotransform, dann Rasterlayer-Extent, sonst Gesamtausdehnung.
-        (Achsenbeschriftungen/Koordinatenraster duerfen die Ausrichtung nicht verziehen.)"""
-        if self.raster:
-            ulx, pw, _rx, uly, _ry, ph = self.raster["geotransform"]
-            w, h = self.raster["breite"], self.raster["hoehe"]
-            r = QgsRectangle(ulx, uly + h * ph, ulx + w * pw, uly)
-            if _rect_gueltig(r):
-                return r
+        """Referenz fuer die Hoehen-Ausrichtung (NHN-Ebene) je Profil:
+        bevorzugt das Profil-Vektorlayer (Aufmass/Koordinatenraster), dann das
+        Raster (Orthobild) per Layer-Extent, sonst Gesamtausdehnung.
+        Achsenbeschriftungen duerfen die Ausrichtung nicht verziehen."""
+        for layer in self.vektor_layer:
+            n = layer.name().lower().replace("ß", "ss")
+            if "aufmass" in n or "koordinatenraster" in n:
+                e = _layer_extent(layer)
+                if _rect_gueltig(e):
+                    return e
         if self.raster_layer is not None:
             e = self.raster_layer.extent()
             if _rect_gueltig(e):
