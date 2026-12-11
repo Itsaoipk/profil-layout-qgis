@@ -60,7 +60,7 @@ class Ablauf:
         from .dialog_kreuzschnitt import DialogKreuzschnitt
         from .tafel_logik import (
             ProfilQuelle, tafel_exportieren, naegel_exportieren,
-            hinweis_exportieren, transf_punkt,
+            hinweis_exportieren, transf_punkt, spiegelachse_standard,
         )
 
         if len(daten["dateien"]) != 2:
@@ -76,27 +76,27 @@ class Ablauf:
         if not dialog.exec():
             return
         erg = dialog.ergebnis()
-        log(
-            f"Kreuzschnitt: A={daten['dateien'][erg['a']]} B={daten['dateien'][erg['b']]} "
-            f"E=({erg['punkt_e'][0]:.3f}, {erg['punkt_e'][1]:.3f}) spiegeln={erg['spiegeln']} "
-            f"x_null={erg['x_null']} naegel={erg['naegel']} hinweis={erg['hinweis']}"
-        )
 
         profile = [ProfilQuelle(p) for p in daten["dateien"]]
         a = profile[erg["a"]]
         b = profile[erg["b"]]
-        xE, yE = erg["punkt_e"]
-
-        spiegeln = {}
-        if erg["spiegeln"] == "A":
-            spiegeln[a.name] = xE
-        elif erg["spiegeln"] == "B":
-            spiegeln[b.name] = xE
+        # STANDARD-Regel: Achse immer 10 cm rechts des aeusserst rechten Punktes
+        # von Profil A; Profil B wird immer gespiegelt; X = 0 in E.
+        xE = spiegelachse_standard(a)
+        yE = a.ausdehnung().yMaximum()
+        spiegeln = {b.name: xE}
         x_null = xE if erg["x_null"] else None
+        log(
+            f"Kreuzschnitt: A={daten['dateien'][erg['a']]} B={daten['dateien'][erg['b']]} "
+            f"x_E={xE:.3f} (Standard: xmax(A)+0.10 m) spiegeln=B "
+            f"x_null={erg['x_null']} raster={erg['koordinatenraster']} "
+            f"naegel={erg['naegel']} hinweis={erg['hinweis']}"
+        )
 
         zuordnungen = [(a, 0.0, 0.0), (b, 0.0, 0.0)]
         tafel_pfad = tafel_exportieren(
-            zuordnungen, daten["zielordner"], spiegeln=spiegeln, x_null=x_null
+            zuordnungen, daten["zielordner"], spiegeln=spiegeln, x_null=x_null,
+            koordinatenraster=erg["koordinatenraster"],
         )
 
         dx_total = -x_null if x_null is not None else 0.0
