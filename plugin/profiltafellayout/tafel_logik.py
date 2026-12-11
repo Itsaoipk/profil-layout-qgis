@@ -20,7 +20,7 @@ from qgis.core import (
     QgsFeature, QgsGeometry, QgsCoordinateReferenceSystem, QgsRectangle,
     QgsVectorLayerExporter, QgsWkbTypes, QgsVectorFileWriter,
     QgsCoordinateTransformContext, QgsCoordinateTransform,
-    QgsFields, QgsField, QgsPointXY, QgsPalLayerSettings,
+    QgsFields, QgsField, QgsPointXY, QgsPoint, QgsPalLayerSettings,
     QgsVectorLayerSimpleLabeling, QgsMapLayerStyle,
 )
 
@@ -905,7 +905,7 @@ def koordinatenraster_exportieren(zielordner, xmin, xmax, ymin, ymax, quell_pfad
     feats = []
     for (a, b) in linien:
         f = QgsFeature(mem_lin.fields())
-        f.setGeometry(QgsGeometry.fromPolyline([QgsPointXY(a[0], a[1]), QgsPointXY(b[0], b[1])]))
+        f.setGeometry(QgsGeometry.fromPolyline([QgsPoint(a[0], a[1]), QgsPoint(b[0], b[1])]))
         feats.append(f)
     mem_lin.dataProvider().addFeatures(feats)
     mem_lin.updateExtents()
