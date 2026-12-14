@@ -16,7 +16,7 @@ import os
 
 from qgis.PyQt.QtWidgets import (
     QDialog, QVBoxLayout, QGridLayout, QLabel, QComboBox,
-    QGroupBox, QCheckBox, QDialogButtonBox, QMessageBox,
+    QGroupBox, QCheckBox, QDialogButtonBox, QMessageBox, QRadioButton, QButtonGroup,
 )
 from qgis.core import QgsPointXY, QgsGeometry
 
@@ -87,9 +87,16 @@ class DialogKreuzschnitt(QDialog):
 
         opt_box = QGroupBox("Optionen")
         opt_layout = QVBoxLayout(opt_box)
-        self.x_null_check = QCheckBox("X = 0 in E (Standard, aktiv)")
-        self.x_null_check.setChecked(True)
-        opt_layout.addWidget(self.x_null_check)
+        opt_layout.addWidget(QLabel("Reihenfolge (abhaengig vom ausgehobenen Feld):"))
+        self.radio_ab_links = QRadioButton("Profil A links, Profil B gespiegelt rechts (Standard)")
+        self.radio_ba_links = QRadioButton("Profil B gespiegelt links, Profil A rechts")
+        self.radio_ab_links.setChecked(True)
+        rg = QButtonGroup(self)
+        rg.addButton(self.radio_ab_links)
+        rg.addButton(self.radio_ba_links)
+        opt_layout.addWidget(self.radio_ab_links)
+        opt_layout.addWidget(self.radio_ba_links)
+        opt_layout.addWidget(QLabel("X = 0 am linkesten Punkt des linken Profils (immer)."))
         self.raster_check = QCheckBox(
             "Koordinatenraster zeichnen (X-/Y-Achse mit Ticks + Beschriftung; "
             "X-Achse +10 cm ueber Extent, endend auf 10-cm-Wert)"
@@ -120,7 +127,7 @@ class DialogKreuzschnitt(QDialog):
             "a": self.combo_a.currentIndex(),
             "b": self.combo_b.currentIndex(),
             "spiegeln": "B",
-            "x_null": self.x_null_check.isChecked(),
+            "ba_links": self.radio_ba_links.isChecked(),
             "koordinatenraster": self.raster_check.isChecked(),
             "naegel": self.naegel_check.isChecked(),
             "hinweis": self.hinweis_check.isChecked(),
