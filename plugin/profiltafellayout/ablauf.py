@@ -80,26 +80,33 @@ class Ablauf:
         profile = [ProfilQuelle(p) for p in daten["dateien"]]
         a = profile[erg["a"]]
         b = profile[erg["b"]]
-        # STANDARD-Regel: Achse immer 10 cm rechts des aeusserst rechten Punktes
-        # von Profil A; Profil B wird immer gespiegelt; X = 0 in E.
-        xE = spiegelachse_standard(a, b)
+        # STANDARD-Regel: Profil B wird immer gespiegelt; Luecke = exakt 20 cm.
+        # X = 0 am linkesten Punkt des LINKEN Profils (wie beim Orthobild-Import:
+        # linkes Profil bleibt 1:1, dx=0). Reihenfolge je ausgehobenem Feld waehlbar.
+        ba_links = erg.get("ba_links", False)
+        xE = spiegelachse_standard(a, b, ba_links=ba_links)
         yE = a.ausdehnung().yMaximum()
         spiegeln = {b.name: xE}
-        x_null = xE if erg["x_null"] else None
+        if ba_links:
+            # gespiegeltes B links: X=0 an seiner linken Kante -> dx = rechtsB - 2*xE
+            rb = b.ausdehnung().xMaximum()
+            dx = rb - 2.0 * xE
+        else:
+            dx = 0.0  # A links 1:1 (X=0 am Profilanfang wie im Quellprojekt)
+        x_null = None
         log(
             f"Kreuzschnitt: A={daten['dateien'][erg['a']]} B={daten['dateien'][erg['b']]} "
-            f"x_E={xE:.3f} (Standard: (rechtsA+rechtsB)/2+0.10 m) spiegeln=B "
-            f"x_null={erg['x_null']} raster={erg['koordinatenraster']} "
-            f"naegel={erg['naegel']} hinweis={erg['hinweis']}"
+            f"ba_links={ba_links} x_E={xE:.3f} dx={dx:.3f} spiegeln=B "
+            f"raster={erg['koordinatenraster']} naegel={erg['naegel']} hinweis={erg['hinweis']}"
         )
 
-        zuordnungen = [(a, 0.0, 0.0), (b, 0.0, 0.0)]
+        zuordnungen = [(a, dx, 0.0), (b, dx, 0.0)]
         tafel_pfad = tafel_exportieren(
             zuordnungen, daten["zielordner"], spiegeln=spiegeln, x_null=x_null,
             koordinatenraster=erg["koordinatenraster"],
         )
 
-        dx_total = -x_null if x_null is not None else 0.0
+        dx_total = dx
         quell_pfade = a.quell_pfade() + b.quell_pfade()
 
         if erg["naegel"]:
@@ -135,6 +142,6 @@ class Ablauf:
             "ProfilTafellayout",
             f"Kreuzschnitt erstellt:\n{tafel_pfad}\n\nSchnittpunkt E: "
             f"X = {xE:.3f}, Y = {yE:.3f}"
-            + ("\nX = 0 in E." if x_null is not None else "")
+            + f"\nX = 0 am linken Profil ({'BA gespiegelt links' if ba_links else 'A'})."
             + (f"\nGespegelt: {', '.join(spiegeln)}" if spiegeln else "")
         )
