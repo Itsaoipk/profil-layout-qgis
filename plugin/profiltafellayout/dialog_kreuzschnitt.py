@@ -91,8 +91,8 @@ class DialogKreuzschnitt(QDialog):
         opt_box = QGroupBox("Optionen")
         opt_layout = QVBoxLayout(opt_box)
         self.raster_check = QCheckBox(
-            "Koordinatenraster zeichnen (X-/Y-Achse mit Sub-Ticks 10 cm + "
-            "Beschriftung 50 cm; X-Achse +10 cm ueber Extent, endend auf 10-cm-Wert)"
+            "Koordinatenraster-Addon starten (profilkoordinatensystem; Dialog selbst bedienen; "
+            "kein Quell-Raster wird mitimportiert; Fallback: eingebautes Raster)"
         )
         self.raster_check.setChecked(True)
         opt_layout.addWidget(self.raster_check)
