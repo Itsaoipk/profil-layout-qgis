@@ -704,7 +704,7 @@ def _gruppen_einfuege_order(punkt_layer, raster_layer, shape_layer):
 
 
 def tafel_exportieren(profil_zuordnungen, zielordner, spiegeln=None, x_null=None,
-                     koordinatenraster=False):
+                     koordinatenraster=False, raster_ueberspringen=False):
     """Exportiert alle Profile als *_layout.shp / *_layout.vrt + Tafel.qgz.
 
     profil_zuordnungen: Liste (ProfilQuelle, dx, dy) oder None.
@@ -741,7 +741,7 @@ def tafel_exportieren(profil_zuordnungen, zielordner, spiegeln=None, x_null=None
             profil.vektor_layer, profil.memory_kopien(dx=dx, dy=dy, spiegeln_x=spiegeln_x)
         ):
             skip_namen = getattr(profil, "raster_gruppen_namen", set()) or set()
-            if koordinatenraster and (mem.name() in skip_namen or "koordinatenraster" in mem.name().lower()):
+            if (raster_ueberspringen or koordinatenraster) and (mem.name() in skip_namen or "koordinatenraster" in mem.name().lower()):
                 log(f"  uebersprungen (automatisches Koordinatenraster aktiv, Quell-Gruppe 'Koordinatenraster'): {mem.name()}")
                 continue
             shp_pfad = os.path.join(
