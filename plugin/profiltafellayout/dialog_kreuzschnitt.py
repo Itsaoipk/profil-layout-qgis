@@ -1,22 +1,21 @@
-"""Dialog 2b/3/4: Modus Kreuzschnitt (Standard-Regel, v1.0.26).
+"""Dialog 2b/3/4: Modus Kreuzschnitt (v1.0.32, Dropdown-Modell).
 
-- Genau zwei Profile A/B
-- STANDARD-Regel: Profil A bleibt 1:1 (dx=0, dy=0). Profil B wird IMMER
-  gespiegelt. Die Spiegelachse liegt immer 0,10 m rechts des aeusserst rechten
-  Punktes von Profil A (x_E = xmax(A) + 0,10 m) -> ca. 20 cm Luecke zwischen
-  A und gespiegeltem B. X = 0 in E. Gemeinsame Y-Achse m NHN (dy=0).
-  (Die manuelle Verschiebung von B anhand der Schnittbreite aus den
-  Feld-Rohdaten erfolgt spaeter von Hand im Plan.)
-- Option: automatisches Koordinatenraster (nur X-/Y-Achse mit Ticks und
-  Beschriftung; X-Achse 10 cm ueber den Extent hinaus, endend auf 10-cm-Wert)
-- Optionen: Profilnaegel A-E, Spiegelhinweis als Text-Layer
+- Profil links / Profil rechts: je ein .qgz auswaehlen (abhaengig vom
+  ausgehobenen 2x2-Feld kann BA gespiegelt links oder rechts stehen).
+- Spiegeln: Dropdown "das rechte" (Standard, meist BA) / "das linke" / "keins".
+- STANDARD-Regel: Luecke zwischen den Profilen immer exakt 20 cm;
+  X = 0 am linkesten Punkt des linken Profils (linkes Profil 1:1 wie beim
+  Orthobild-Import); gemeinsame Y-Achse m NHN (dy=0).
+- Optionen: automatisches Koordinatenraster (X-/Y-Achse, Sub-Ticks 10 cm,
+  Haupt-Ticks + Beschriftung 50 cm, X-Achse +10 cm ueber Extent auf 10-cm-Wert),
+  Profilnaegel A-E, Spiegelhinweis.
 """
 
 import os
 
 from qgis.PyQt.QtWidgets import (
     QDialog, QVBoxLayout, QGridLayout, QLabel, QComboBox,
-    QGroupBox, QCheckBox, QDialogButtonBox, QMessageBox, QRadioButton, QButtonGroup,
+    QGroupBox, QCheckBox, QDialogButtonBox, QMessageBox,
 )
 from qgis.core import QgsPointXY, QgsGeometry
 
@@ -56,50 +55,44 @@ class DialogKreuzschnitt(QDialog):
     def __init__(self, dateien, iface, parent=None):
         super().__init__(parent)
         self.setWindowTitle("ProfilTafellayout - Kreuzschnitt")
-        self.resize(560, 360)
+        self.resize(600, 420)
         self.iface = iface
         self.dateien = dateien
         self.namen = [os.path.splitext(os.path.basename(p))[0] for p in dateien]
 
         layout = QVBoxLayout(self)
 
-        profil_box = QGroupBox("Profile")
+        profil_box = QGroupBox("Profile (je nach ausgehobenem Feld)")
         profil_layout = QGridLayout(profil_box)
-        profil_layout.addWidget(QLabel("Profil A (bleibt 1:1):"), 0, 0)
-        self.combo_a = QComboBox()
-        self.combo_a.addItems(self.namen)
-        profil_layout.addWidget(self.combo_a, 0, 1)
-        profil_layout.addWidget(QLabel("Profil B (wird immer gespiegelt):"), 1, 0)
-        self.combo_b = QComboBox()
-        self.combo_b.addItems(self.namen)
-        self.combo_b.setCurrentIndex(1 if len(self.namen) > 1 else 0)
-        profil_layout.addWidget(self.combo_b, 1, 1)
+        profil_layout.addWidget(QLabel("Profil links:"), 0, 0)
+        self.combo_links = QComboBox()
+        self.combo_links.addItems(self.namen)
+        profil_layout.addWidget(self.combo_links, 0, 1)
+        profil_layout.addWidget(QLabel("Profil rechts:"), 1, 0)
+        self.combo_rechts = QComboBox()
+        self.combo_rechts.addItems(self.namen)
+        self.combo_rechts.setCurrentIndex(1 if len(self.namen) > 1 else 0)
+        profil_layout.addWidget(self.combo_rechts, 1, 1)
+        profil_layout.addWidget(QLabel("Profil spiegeln:"), 2, 0)
+        self.combo_spiegeln = QComboBox()
+        self.combo_spiegeln.addItems(["das rechte (Standard)", "das linke", "keins"])
+        profil_layout.addWidget(self.combo_spiegeln, 2, 1)
         layout.addWidget(profil_box)
 
-        regel_box = QGroupBox("Standard-Regel (fest)")
+        regel_box = QGroupBox("Standard-Regeln (fest)")
         regel_layout = QVBoxLayout(regel_box)
         regel_layout.addWidget(QLabel(
-            "Spiegelachse immer x_E = rechte Kante von Profil A + 0,10 m\n"
-            "(ca. 20 cm Luecke zwischen A und gespiegeltem B).\n"
-            "X = 0 in E; gemeinsame Y-Achse m NHN (keine Y-Verschiebung)."
+            "Luecke zwischen den Profilen immer 20 cm.\n"
+            "X = 0 am linkesten Punkt des linken Profils (linkes Profil 1:1).\n"
+            "Gemeinsame Y-Achse m NHN (keine Y-Verschiebung)."
         ))
         layout.addWidget(regel_box)
 
         opt_box = QGroupBox("Optionen")
         opt_layout = QVBoxLayout(opt_box)
-        opt_layout.addWidget(QLabel("Reihenfolge (abhaengig vom ausgehobenen Feld):"))
-        self.radio_ab_links = QRadioButton("Profil A links, Profil B gespiegelt rechts (Standard)")
-        self.radio_ba_links = QRadioButton("Profil B gespiegelt links, Profil A rechts")
-        self.radio_ab_links.setChecked(True)
-        rg = QButtonGroup(self)
-        rg.addButton(self.radio_ab_links)
-        rg.addButton(self.radio_ba_links)
-        opt_layout.addWidget(self.radio_ab_links)
-        opt_layout.addWidget(self.radio_ba_links)
-        opt_layout.addWidget(QLabel("X = 0 am linkesten Punkt des linken Profils (immer)."))
         self.raster_check = QCheckBox(
-            "Koordinatenraster zeichnen (X-/Y-Achse mit Ticks + Beschriftung; "
-            "X-Achse +10 cm ueber Extent, endend auf 10-cm-Wert)"
+            "Koordinatenraster zeichnen (X-/Y-Achse mit Sub-Ticks 10 cm + "
+            "Beschriftung 50 cm; X-Achse +10 cm ueber Extent, endend auf 10-cm-Wert)"
         )
         self.raster_check.setChecked(True)
         opt_layout.addWidget(self.raster_check)
@@ -117,17 +110,17 @@ class DialogKreuzschnitt(QDialog):
         layout.addWidget(self.button_box)
 
     def _pruefen_und_accept(self):
-        if self.combo_a.currentIndex() == self.combo_b.currentIndex():
-            QMessageBox.warning(self, "ProfilTafellayout", "Profil A und B muessen verschieden sein.")
+        if self.combo_links.currentIndex() == self.combo_rechts.currentIndex():
+            QMessageBox.warning(self, "ProfilTafellayout", "Profil links und rechts muessen verschieden sein.")
             return
         self.accept()
 
     def ergebnis(self):
+        s = self.combo_spiegeln.currentIndex()
         return {
-            "a": self.combo_a.currentIndex(),
-            "b": self.combo_b.currentIndex(),
-            "spiegeln": "B",
-            "ba_links": self.radio_ba_links.isChecked(),
+            "links": self.combo_links.currentIndex(),
+            "rechts": self.combo_rechts.currentIndex(),
+            "spiegeln": ["rechts", "links", "keins"][s],
             "koordinatenraster": self.raster_check.isChecked(),
             "naegel": self.naegel_check.isChecked(),
             "hinweis": self.hinweis_check.isChecked(),

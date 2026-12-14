@@ -12,6 +12,21 @@ class Ablauf:
         self.iface = iface
         self._dialog = None
 
+    def _tafel_oeffnen(self, tafel_pfad):
+        """Neu erstellte Tafel.qgz in QGIS oeffnen und auf alle Layer zoomen."""
+        try:
+            from qgis.core import QgsProject
+            projekt = QgsProject.instance()
+            if not projekt.read(tafel_pfad):
+                log(f"Tafel konnte nicht gelesen werden: {tafel_pfad}")
+                return
+            canvas = self.iface.mapCanvas()
+            canvas.zoomToFullExtent()
+            canvas.refresh()
+            log(f"Tafel geoeffnet und auf Ausdehnung gezoomt: {tafel_pfad}")
+        except Exception as fehler:
+            log(f"Tafel oeffnen/zoomen fehlgeschlagen (Tafel-Datei existiert aber): {fehler}")
+
     def starten(self):
         self._dialog = DialogEingabe(self.iface.mainWindow())
         if not self._dialog.exec():
@@ -49,6 +64,7 @@ class Ablauf:
                 log(f"  Layout '{eintrag[0].name}': dx={eintrag[1]:.3f} dy={eintrag[2]:.3f}")
         tafel_pfad = tafel_exportieren(layout, daten["zielordner"])
         log(f"FERTIG Nebeneinander: {tafel_pfad}")
+        self._tafel_oeffnen(tafel_pfad)
         QMessageBox.information(
             self.iface.mainWindow(),
             "ProfilTafellayout",
@@ -60,7 +76,7 @@ class Ablauf:
         from .dialog_kreuzschnitt import DialogKreuzschnitt
         from .tafel_logik import (
             ProfilQuelle, tafel_exportieren, naegel_exportieren,
-            hinweis_exportieren, transf_punkt, spiegelachse_standard,
+            hinweis_exportieren, transf_punkt, spiegelachse_standard, _rand,
         )
 
         if len(daten["dateien"]) != 2:
@@ -78,40 +94,46 @@ class Ablauf:
         erg = dialog.ergebnis()
 
         profile = [ProfilQuelle(p) for p in daten["dateien"]]
-        a = profile[erg["a"]]
-        b = profile[erg["b"]]
-        # STANDARD-Regel: Profil B wird immer gespiegelt; Luecke = exakt 20 cm.
-        # X = 0 am linkesten Punkt des LINKEN Profils (wie beim Orthobild-Import:
-        # linkes Profil bleibt 1:1, dx=0). Reihenfolge je ausgehobenem Feld waehlbar.
-        ba_links = erg.get("ba_links", False)
-        xE = spiegelachse_standard(a, b, ba_links=ba_links)
-        yE = a.ausdehnung().yMaximum()
-        spiegeln = {b.name: xE}
-        if ba_links:
-            # gespiegeltes B links: X=0 an seiner linken Kante -> dx = rechtsB - 2*xE
-            rb = b.ausdehnung().xMaximum()
-            dx = rb - 2.0 * xE
-        else:
-            dx = 0.0  # A links 1:1 (X=0 am Profilanfang wie im Quellprojekt)
-        x_null = None
+        links = profile[erg["links"]]
+        rechts = profile[erg["rechts"]]
+        seite = erg["spiegeln"]  # "rechts" | "links" | "keins"
+
+        # STANDARD: Luecke immer exakt 20 cm; X=0 am linkesten Punkt des linken Profils.
+        xE = spiegelachse_standard(links, rechts, spiegeln_seite=seite)
+        yE = links.ausdehnung().yMaximum()
+        if seite == "keins":
+            spiegeln = {}
+            # rechts so verschieben, dass Luecke 20 cm: rechts.left_t = links.right_t + 0.2
+            dx_links = 0.0
+            dx_rechts = (links.ausdehnung().xMaximum() - rechts.ausdehnung().xMinimum()) + 0.20
+            dx_total = 0.0
+        elif seite == "rechts":
+            spiegeln = {rechts.name: xE}
+            dx_links = dx_rechts = 0.0  # links 1:1 (X=0 am Profilanfang)
+            dx_total = 0.0
+        else:  # "links"
+            spiegeln = {links.name: xE}
+            # gespiegeltes links: X=0 an seiner linken Kante -> dx = rasterRechts(links) - 2*xE
+            dx_links = dx_rechts = _rand(links, rechts=True) - 2.0 * xE
+            dx_total = dx_links
         log(
-            f"Kreuzschnitt: A={daten['dateien'][erg['a']]} B={daten['dateien'][erg['b']]} "
-            f"ba_links={ba_links} x_E={xE:.3f} dx={dx:.3f} spiegeln=B "
+            f"Kreuzschnitt: links={daten['dateien'][erg['links']]} rechts={daten['dateien'][erg['rechts']]} "
+            f"spiegeln={seite} x_E={xE} dx_links={dx_links:.3f} dx_rechts={dx_rechts:.3f} "
             f"raster={erg['koordinatenraster']} naegel={erg['naegel']} hinweis={erg['hinweis']}"
         )
 
-        zuordnungen = [(a, dx, 0.0), (b, dx, 0.0)]
+        zuordnungen = [(links, dx_links, 0.0), (rechts, dx_rechts, 0.0)]
         tafel_pfad = tafel_exportieren(
-            zuordnungen, daten["zielordner"], spiegeln=spiegeln, x_null=x_null,
+            zuordnungen, daten["zielordner"], spiegeln=spiegeln, x_null=None,
             koordinatenraster=erg["koordinatenraster"],
         )
+        self._tafel_oeffnen(tafel_pfad)
 
-        dx_total = dx
-        quell_pfade = a.quell_pfade() + b.quell_pfade()
+        quell_pfade = links.quell_pfade() + rechts.quell_pfade()
 
         if erg["naegel"]:
             naegel = []
-            for prof, label_start, label_end in ((a, "A", "B"), (b, "C", "D")):
+            for prof, dx_p, label_start, label_end in ((links, dx_links, "A", "B"), (rechts, dx_rechts, "C", "D")):
                 g = prof.profil_linie()
                 if g is None:
                     continue
@@ -119,19 +141,20 @@ class Ablauf:
                 sx = spiegeln.get(prof.name)
                 for punkt, label in ((pl[0], label_start), (pl[-1], label_end)):
                     naegel.append((
-                        transf_punkt(punkt.x(), sx, dx_total),
+                        transf_punkt(punkt.x(), sx, dx_p),
                         punkt.y(),
                         label,
                     ))
-            naegel.append((transf_punkt(xE, None, dx_total), yE, "E"))
+            if xE is not None:
+                naegel.append((transf_punkt(xE, None, dx_total), yE, "E"))
             naegel_exportieren(naegel, daten["zielordner"], quell_pfade)
 
         if erg["hinweis"] and spiegeln:
             gespiegelt = next(iter(spiegeln))
-            e = a.ausdehnung()
+            e = links.ausdehnung()
             hinweis_exportieren(
                 f"Profil {gespiegelt} gespiegelt um x = {xE:.3f} m",
-                transf_punkt(e.xMinimum(), spiegeln.get(gespiegelt), dx_total),
+                transf_punkt(e.xMinimum(), spiegeln.get(gespiegelt), dx_links),
                 e.yMaximum(),
                 daten["zielordner"],
                 quell_pfade,
@@ -140,8 +163,8 @@ class Ablauf:
         QMessageBox.information(
             self.iface.mainWindow(),
             "ProfilTafellayout",
-            f"Kreuzschnitt erstellt:\n{tafel_pfad}\n\nSchnittpunkt E: "
-            f"X = {xE:.3f}, Y = {yE:.3f}"
-            + f"\nX = 0 am linken Profil ({'BA gespiegelt links' if ba_links else 'A'})."
+            f"Kreuzschnitt erstellt:\n{tafel_pfad}\n\n"
+            + (f"Spiegelachse x_E = {xE:.3f}, Luecke = 20 cm.\n" if xE is not None else "Kein Profil gespiegelt, Luecke = 20 cm.\n")
+            + f"X = 0 am linken Profil ({daten['dateien'][erg['links']]})."
             + (f"\nGespegelt: {', '.join(spiegeln)}" if spiegeln else "")
         )

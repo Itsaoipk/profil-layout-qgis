@@ -864,40 +864,36 @@ def _raster_links(profil):
     return None
 
 
-def spiegelachse_standard(profil_a, profil_b=None, abstand_m=0.10, ba_links=False):
-    """Standard-Spiegelachse im Kreuzschnitt. Profil B wird immer gespiegelt.
-    - Standard (ba_links=False): A links 1:1, gespiegeltes B rechts.
-      x_E = (rechterRand(A) + rechterRand(B)) / 2 + 0,10 m
-      -> Luecke zwischen A und gespiegeltem B = exakt 20 cm.
-    - Getaucht (ba_links=True): gespiegeltes B links, A rechts.
-      x_E = (linkerRand(A) + linkerRand(B)) / 2 - 0,10 m
+def _rand(profil, rechts=True):
+    """Ortho-/Raster-Rand eines Profils (sichtbar), Fallback Ausdehnung."""
+    if rechts:
+        v = _raster_rechts(profil)
+        return v if v is not None else profil.ausdehnung().xMaximum()
+    v = _raster_links(profil)
+    return v if v is not None else profil.ausdehnung().xMinimum()
+
+
+def spiegelachse_standard(profil_links, profil_rechts=None, spiegeln_seite="rechts", abstand_m=0.10):
+    """Standard-Spiegelachse im Kreuzschnitt. Rueckgabe x_E oder None (keins).
+    - spiegeln_seite="rechts": linkes Profil 1:1, rechtes gespiegelt.
+      x_E = (rechterRand(links) + rechterRand(rechts)) / 2 + 0,10 m
       -> Luecke = exakt 20 cm.
-    Basis sind die Orthobild-/Raster-Raender (sichtbar), nicht die
-    Beschriftungs-Ausdehnung."""
-    if not ba_links:
-        ra = _raster_rechts(profil_a)
-        if ra is None:
-            ra = profil_a.ausdehnung().xMaximum()
-        rb = _raster_rechts(profil_b) if profil_b is not None else ra
-        if rb is None:
-            rb = profil_b.ausdehnung().xMaximum() if profil_b is not None else ra
-        xE = (ra + rb) / 2.0 + abstand_m
-        log(
-            f"Spiegelachse Standard (A links, B gespiegelt rechts): rechter Rand A={ra:.4f} m, "
-            f"B={rb:.4f} m -> x_E = {xE:.4f} m (Luecke = 20 cm)"
-        )
+    - spiegeln_seite="links": linkes Profil gespiegelt, rechtes 1:1.
+      x_E = (linkerRand(links) + linkerRand(rechts)) / 2 - 0,10 m
+      -> Luecke = exakt 20 cm.
+    Basis: Orthobild-/Raster-Raender (sichtbar), nicht Beschriftungs-Ausdehnung."""
+    if spiegeln_seite == "keins" or profil_rechts is None:
+        return None
+    if spiegeln_seite == "rechts":
+        rl = _rand(profil_links, rechts=True)
+        rr = _rand(profil_rechts, rechts=True)
+        xE = (rl + rr) / 2.0 + abstand_m
+        log(f"Spiegelachse (rechts gespiegelt): rechter Rand links={rl:.4f} m, rechts={rr:.4f} m -> x_E = {xE:.4f} m (Luecke = 20 cm)")
     else:
-        la = _raster_links(profil_a)
-        if la is None:
-            la = profil_a.ausdehnung().xMinimum()
-        lb = _raster_links(profil_b) if profil_b is not None else la
-        if lb is None:
-            lb = profil_b.ausdehnung().xMinimum() if profil_b is not None else la
-        xE = (la + lb) / 2.0 - abstand_m
-        log(
-            f"Spiegelachse getauscht (B gespiegelt links, A rechts): linker Rand A={la:.4f} m, "
-            f"B={lb:.4f} m -> x_E = {xE:.4f} m (Luecke = 20 cm)"
-        )
+        ll = _rand(profil_links, rechts=False)
+        lr = _rand(profil_rechts, rechts=False)
+        xE = (ll + lr) / 2.0 - abstand_m
+        log(f"Spiegelachse (links gespiegelt): linker Rand links={ll:.4f} m, rechts={lr:.4f} m -> x_E = {xE:.4f} m (Luecke = 20 cm)")
     return xE
 
 
