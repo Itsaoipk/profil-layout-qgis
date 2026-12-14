@@ -12,6 +12,29 @@ class Ablauf:
         self.iface = iface
         self._dialog = None
 
+    def _raster_addon_vorhanden(self):
+        """Prueft, ob das Koordinatenraster-Addon 'profilkoordinatensystem' installiert ist."""
+        try:
+            import qgis.utils
+            return qgis.utils.plugins.get("profilkoordinatensystem") is not None
+        except Exception as fehler:
+            log(f"Addon-Erkennung fehlgeschlagen: {fehler}")
+            return False
+
+    def _raster_addon_starten(self):
+        """Startet das Koordinatenraster-Addon (sein Dialog; Nutzer klickt selbst)."""
+        try:
+            import qgis.utils
+            addon = qgis.utils.plugins.get("profilkoordinatensystem")
+            if addon is None:
+                return False
+            addon.run()
+            log("Koordinatenraster-Addon 'profilkoordinatensystem' gestartet (Dialog vom Nutzer bedient).")
+            return True
+        except Exception as fehler:
+            log(f"Addon-Start fehlgeschlagen: {fehler} -> Fallback auf eingebautes Raster.")
+            return False
+
     def _tafel_oeffnen(self, tafel_pfad):
         """Neu erstellte Tafel.qgz in QGIS oeffnen und auf alle Layer zoomen."""
         try:
@@ -123,11 +146,17 @@ class Ablauf:
         )
 
         zuordnungen = [(links, dx_links, 0.0), (rechts, dx_rechts, 0.0)]
+        # Koordinatenraster: zuerst Addon versuchen, sonst eingebautes Raster (Fallback)
+        raster_via_addon = erg["koordinatenraster"] and self._raster_addon_vorhanden()
         tafel_pfad = tafel_exportieren(
             zuordnungen, daten["zielordner"], spiegeln=spiegeln, x_null=None,
-            koordinatenraster=erg["koordinatenraster"],
+            koordinatenraster=erg["koordinatenraster"] and not raster_via_addon,
         )
         self._tafel_oeffnen(tafel_pfad)
+        if raster_via_addon:
+            self._raster_addon_starten()
+        elif erg["koordinatenraster"]:
+            log("Koordinatenraster: eingebautes Raster verwendet (Addon nicht gefunden).")
 
         quell_pfade = links.quell_pfade() + rechts.quell_pfade()
 

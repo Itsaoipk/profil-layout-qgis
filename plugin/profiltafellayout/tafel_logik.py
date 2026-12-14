@@ -692,6 +692,17 @@ def berechne_layout_nebeneinander(profile, zellen, reihen, spalten, luecke_m=Non
     return ergebnis
 
 
+def _gruppen_einfuege_order(punkt_layer, raster_layer, shape_layer):
+    """Reihenfolge fuer addLayer (append = unten im Panel). Gewuenscht oben->unten:
+    Punkt-Layer (Passpunkte/Aufmass/...), dann Ortho-Raster, dann alle Shapes."""
+    reihenfolge = []
+    reihenfolge.extend(punkt_layer or [])
+    if raster_layer is not None:
+        reihenfolge.append(raster_layer)
+    reihenfolge.extend(shape_layer or [])
+    return reihenfolge
+
+
 def tafel_exportieren(profil_zuordnungen, zielordner, spiegeln=None, x_null=None,
                      koordinatenraster=False):
     """Exportiert alle Profile als *_layout.shp / *_layout.vrt + Tafel.qgz.
@@ -723,6 +734,9 @@ def tafel_exportieren(profil_zuordnungen, zielordner, spiegeln=None, x_null=None
             f"spiegeln_x={spiegeln_x} x_null={x_null}"
         )
 
+        # Untergruppe je Profil (Name = Profilbezeichnung)
+        sub = gruppe.addGroup(profil.name)
+        punkte_layer, shape_layer = [], []
         for clone, mem in zip(
             profil.vektor_layer, profil.memory_kopien(dx=dx, dy=dy, spiegeln_x=spiegeln_x)
         ):
@@ -743,7 +757,10 @@ def tafel_exportieren(profil_zuordnungen, zielordner, spiegeln=None, x_null=None
                 ev = vl.extent()
                 log(f"    Vektor-Extent nach dx/dy: ({ev.xMinimum():.3f}, {ev.yMinimum():.3f}, {ev.xMaximum():.3f}, {ev.yMaximum():.3f})")
                 out.addMapLayer(vl, False)
-                gruppe.addLayer(vl)
+                if mem.wkbType() == _WKB_POINT:
+                    punkte_layer.append(vl)
+                else:
+                    shape_layer.append(vl)
 
         if profil.raster:
             # MASGEBLICH: ORIGINAL Datei-GT der Layer-eigenen Quelldatei (alle 6
@@ -763,7 +780,9 @@ def tafel_exportieren(profil_zuordnungen, zielordner, spiegeln=None, x_null=None
             rl = QgsRasterLayer(vrt_pfad, profil.name, "gdal")
             if rl.isValid():
                 out.addMapLayer(rl, False)
-                gruppe.addLayer(rl)
+            # oben->unten in der Profilgruppe: Punkte, Ortho-Raster, Shapes
+            for layer in _gruppen_einfuege_order(punkte_layer, rl if rl.isValid() else None, shape_layer):
+                sub.addLayer(layer)
 
     alle_quellen = []
     for eintrag in profil_zuordnungen:
@@ -786,11 +805,12 @@ def tafel_exportieren(profil_zuordnungen, zielordner, spiegeln=None, x_null=None
             lin_pfad, lab_pfad = koordinatenraster_exportieren(
                 zielordner, min(xs), max(xs), min(ys), max(ys), alle_quellen
             )
+            rg = gruppe.addGroup("Koordinatenraster")
             for pfad, name in ((lin_pfad, "Koordinatenraster"), (lab_pfad, "Koordinatenraster_Beschriftung")):
                 vl = QgsVectorLayer(pfad, name, "ogr")
                 if vl.isValid():
                     out.addMapLayer(vl, False)
-                    gruppe.addLayer(vl)
+                    rg.addLayer(vl)
 
     tafel_pfad = os.path.join(zielordner, "Tafel.qgz")
     guard_ziel_vs_quelle(tafel_pfad, alle_quellen)
