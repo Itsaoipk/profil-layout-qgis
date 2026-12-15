@@ -10,6 +10,7 @@ Sicherheitsregeln (hart):
 - Guard: Exception, wenn Exportziel == Original-Quelle.
 """
 
+import math
 import os
 from xml.sax.saxutils import escape
 
@@ -86,6 +87,20 @@ def guard_ziel_vs_quelle(ziel_pfad, quell_pfade):
             raise Exception(
                 "SICHERHEIT: Exportziel darf nicht der Original-Quelle "
                 f"entsprechen: {ziel}"
+            )
+
+
+def guard_zielordner_vs_quellen(zielordner, quell_pfade):
+    """Dir-level Guard: Der Zielordner darf keinem Verzeichnis einer
+    Originaldatei entsprechen (sonst droht Ueberschreiben von Originalen)."""
+    ziel = os.path.realpath(zielordner)
+    for quelle in quell_pfade:
+        quell_dir = os.path.realpath(os.path.dirname(os.path.realpath(quelle)))
+        if ziel == quell_dir:
+            raise Exception(
+                "SICHERHEIT: Zielordner enthaelt Originaldateien "
+                f"({quelle}) - Export abgebrochen, Originale bleiben "
+                f"unveraendert: {ziel}"
             )
 
 
@@ -334,11 +349,15 @@ def _kombiniere(a, b):
 
 
 def _rect_gueltig(e):
-    """Robuste Pruefung: Ausdehnung nutzbar, wenn sie Ausdehnung hat ODER nicht
-    null ist (isNull-Semantik hat sich zwischen QGIS-Versionen geaendert)."""
+    """Robuste Pruefung: Ausdehnung nutzbar, wenn alle Koordinaten endlich sind
+    UND sie Ausdehnung hat ODER nicht null ist (isNull-Semantik hat sich zwischen
+    QGIS-Versionen geaendert)."""
     if e is None:
         return False
     try:
+        vals = (e.xMinimum(), e.yMinimum(), e.xMaximum(), e.yMaximum())
+        if not all(math.isfinite(v) for v in vals):
+            return False
         if e.width() > 0.0 or e.height() > 0.0:
             return True
     except AttributeError:
@@ -377,6 +396,7 @@ class ProfilQuelle:
         self.vektor_layer = []
         self.raster = None
         self.raster_layer = None
+        self.alle_quellen = [self.pfad]  # qgz + alle Layer-Quelldateien ( fuer Guard )
         self._laden()
 
     def _raster_gruppen_namen(self):
@@ -399,53 +419,75 @@ class ProfilQuelle:
             log(f"  Raster-Gruppen nicht ermittelbar: {fehler}")
         return namen
 
+    def _crs_pruefen(self, layer):
+        """Variante A (Pruefbericht): kontrollierter Abbruch, wenn ein Layer ein
+        anderes gueltiges CRS als EPSG:25832 hat - nie still vermischen."""
+        crs = layer.crs()
+        if crs is not None and crs.isValid():
+            if (crs.authid() or "").upper() != EPSG:
+                raise Exception(
+                    f"CRS-Fehler: Layer '{layer.name()}' im Profil '{self.name}' hat "
+                    f"{crs.authid()}, erwartet {EPSG}. Kontrollierter Abbruch - keine "
+                    "Vermischung unterschiedlicher Koordinatensysteme."
+                )
+        else:
+            log(f"  WARNUNG: CRS von Layer '{layer.name()}' nicht gueltig/ermittelbar - bitte manuell pruefen.")
+
     def _laden(self):
+        home = None
+        try:
+            home = self.projekt.homePath() or None
+        except Exception:
+            home = None
+        raster_kandidaten = []  # (clone, pfad, info oder None)
         for layer in self.projekt.mapLayers().values():
+            src = layer.source().split("|")[0]
+            if src:
+                ap = os.path.abspath(src)
+                if ap not in self.alle_quellen:
+                    self.alle_quellen.append(ap)
+            self._crs_pruefen(layer)
             if isinstance(layer, QgsVectorLayer):
                 clone = layer.clone()
                 clone.setReadOnly(True)
                 self.vektor_layer.append(clone)
                 log(
                     f"  Vektorlayer '{layer.name()}': valid={layer.isValid()} "
-                    f"extent_null={clone.extent().isNull()} quelle={layer.source().split('|')[0]}"
+                    f"extent_null={clone.extent().isNull()} quelle={src}"
                 )
             elif isinstance(layer, QgsRasterLayer):
-                self.raster_layer = layer.clone()
-                home = None
-                try:
-                    home = self.projekt.homePath() or None
-                except Exception:
-                    home = None
+                clone = layer.clone()
                 pfad = raster_quelle_abs(self.pfad, layer, home=home)
+                ap = os.path.abspath(pfad)
+                if ap not in self.alle_quellen:
+                    self.alle_quellen.append(ap)
                 rcrs = layer.crs()
                 log(
                     f"  Rasterlayer '{layer.name()}': valid={layer.isValid()} "
                     f"crs={rcrs.authid() if rcrs and rcrs.isValid() else '?'} "
                     f"quelle={pfad} exists={os.path.exists(pfad)}"
                 )
+                info = None
                 if os.path.exists(pfad):
-                    self.raster = gdal_raster_info(pfad)
-                    gt0 = self.raster["geotransform"]
-                    log(f"  DIAG2 Datei-GT '{os.path.basename(pfad)}': ulx={gt0[0]:.4f} pw={gt0[1]:.6f} uly={gt0[3]:.4f} ph={gt0[5]:.6f} size={self.raster['breite']}x{self.raster['hoehe']}")
-                    # MASGEBLICH ist die Georeferenz, die QGIS fuer den Layer
-                    # TATSaeCHLICH rendert = Provider-Extent + Provider-Pixelgroesse.
-                    # Datei-GT (gdal) kann davon abweichen (beobachtet: Layer
-                    # groesser als Datei, oben/rechts deckungsgleich) - genau diese
-                    # Differenz ist der Ortho-Versatz in der Tafel. Deshalb wird
-                    # die Export-Georeferenz an der PROVIDER-Georeferenz verankert.
+                    info = gdal_raster_info(pfad)
+                    gt0 = info["geotransform"]
+                    log(f"  DIAG2 Datei-GT '{os.path.basename(pfad)}': ulx={gt0[0]:.4f} pw={gt0[1]:.6f} uly={gt0[3]:.4f} ph={gt0[5]:.6f} size={info['breite']}x{info['hoehe']}")
+                    # MASGEBLICH FUER DEN EXPORT ist die ORIGINAL Datei-GT (v1.0.25,
+                    # vom Nutzer bestaetigt). gt_render (Provider-Extent) dient nur
+                    # der DIAG-Ausgabe - wird niemals exportiert.
                     gt_render = gt0
                     try:
-                        prov = self.raster_layer.dataProvider()
+                        prov = clone.dataProvider()
                         px, py = prov.xSize(), prov.ySize()
                         pe = prov.extent()
-                        le = self.raster_layer.extent()
-                        lw = self.raster_layer.width()
-                        lh = self.raster_layer.height()
+                        le = clone.extent()
+                        lw = clone.width()
+                        lh = clone.height()
                         log(
                             f"  DIAG3 '{os.path.basename(pfad)}': provider {px}x{py}px "
                             f"extent=({pe.xMinimum():.4f}, {pe.yMinimum():.4f}, {pe.xMaximum():.4f}, {pe.yMaximum():.4f}) | "
                             f"layer {lw}x{lh}px extent=({le.xMinimum():.4f}, {le.yMinimum():.4f}, {le.xMaximum():.4f}, {le.yMaximum():.4f}) | "
-                            f"datei {self.raster['breite']}x{self.raster['hoehe']} GT=({gt0[0]:.4f}, {gt0[1]:.6f}, 0, {gt0[3]:.4f}, 0, {gt0[5]:.6f})"
+                            f"datei {info['breite']}x{info['hoehe']} GT=({gt0[0]:.4f}, {gt0[1]:.6f}, 0, {gt0[3]:.4f}, 0, {gt0[5]:.6f})"
                         )
                         if _rect_gueltig(pe) and px > 0 and py > 0:
                             gt_render = (
@@ -460,7 +502,8 @@ class ProfilQuelle:
                                 )
                     except Exception as diag_fehler:
                         log(f"  DIAG3 fehlgeschlagen: {diag_fehler}")
-                    self.raster["gt_render"] = gt_render
+                    info["gt_render"] = gt_render
+                    info["pfad"] = ap
                     if pfad.lower().endswith(".vrt"):
                         try:
                             with open(pfad, "r", encoding="utf-8", errors="replace") as fh:
@@ -469,20 +512,39 @@ class ProfilQuelle:
                         except Exception as diag_fehler:
                             log(f"  DIAG3 VRT-Kopf nicht lesbar: {diag_fehler}")
                     log(
-                        f"  Raster-Georeferenz fuer Export (gt_render, provider-verankert): "
-                        f"ulx={gt_render[0]:.4f} pw={gt_render[1]:.6f} uly={gt_render[3]:.4f} ph={gt_render[5]:.6f} "
-                        f"(Datei-GT bleibt fuer Ausdehnung: ulx={gt0[0]:.4f} uly={gt0[3]:.4f})"
+                        f"  Raster-Georeferenz EXPORT = Datei-GT: ulx={gt0[0]:.4f} pw={gt0[1]:.6f} uly={gt0[3]:.4f} ph={gt0[5]:.6f} "
+                        f"(gt_render nur DIAG: ulx={gt_render[0]:.4f} pw={gt_render[1]:.6f} uly={gt_render[3]:.4f} ph={gt_render[5]:.6f})"
                     )
+                raster_kandidaten.append((clone, ap, info))
+        # Mehrere Rasterlayer: deterministische Auswahl - bevorzugt Layer
+        # AUSSERHALB der 'Koordinatenraster'-Gruppe, dann groesste Flaeche.
+        if raster_kandidaten:
+            for clone, ap, info in raster_kandidaten:
+                log(f"  Raster-Kandidat: '{clone.name()}' quelle={ap} lesbar={info is not None}")
+            gueltig = [k for k in raster_kandidaten if k[2] is not None]
+            if gueltig:
+                def _prio(k):
+                    clone, ap, info = k
+                    in_gruppe = 1 if clone.name() in self.raster_gruppen_namen else 0
+                    bbox = _gt_bbox(info["geotransform"], info["breite"], info["hoehe"])
+                    flaeche = max(0.0, bbox[2] - bbox[0]) * max(0.0, bbox[3] - bbox[1])
+                    return (in_gruppe, -flaeche)
+                beste = sorted(gueltig, key=_prio)[0]
+                self.raster_layer, self.raster = beste[0], beste[2]
+                log(f"  Raster gewaehlt: '{self.raster_layer.name()}' ({self.raster['pfad']}) von {len(raster_kandidaten)} Kandidat(en)")
+            else:
+                self.raster_layer = raster_kandidaten[-1][0]
+                self.raster = None
+                log(f"  WARNUNG: kein Raster lesbar ({len(raster_kandidaten)} Kandidat(en)); Referenz: '{self.raster_layer.name()}'")
         log(
             f"Profil geladen: {self.name} ({len(self.vektor_layer)} Vektorlayer, "
             f"Raster: {self.raster['pfad'] if self.raster else 'nicht gefunden/lesbar'})"
         )
 
     def quell_pfade(self):
-        pfade = [self.pfad]
-        if self.raster:
-            pfade.append(self.raster["pfad"])
-        return pfade
+        """ALLE Originaldateien dieses Profils: .qgz + Vektor-Quelldateien +
+        Raster-Quelldatei (fuer den Guard gegen Ueberschreiben)."""
+        return list(self.alle_quellen)
 
     def ausdehnung(self):
         log(f"ausdehnung '{self.name}':")
@@ -597,7 +659,13 @@ class ProfilQuelle:
                         g.translate(dx, dy)
                 nf.setGeometry(g)
                 feats.append(nf)
-            mem.dataProvider().addFeatures(feats)
+            res = mem.dataProvider().addFeatures(feats)
+            ok = res[0] if isinstance(res, tuple) else bool(res)
+            if not ok or mem.featureCount() != len(feats):
+                raise Exception(
+                    f"addFeatures/Featurezahl fehlerhaft bei Memory-Layer "
+                    f"'{clone.name()}': {mem.featureCount()} statt {len(feats)}"
+                )
             mem.updateExtents()
             yield mem
 
@@ -791,7 +859,7 @@ def berechne_layout_nebeneinander(profile, zellen, reihen, spalten, luecke_m=Non
     ergebnis = []
     erstes = True
     for r in range(reihen):
-        cursor_x = 0.0
+        cursor_x = None
         for c in range(spalten):
             idx = zellen[r * spalten + c]
             if idx is None:
@@ -801,11 +869,18 @@ def berechne_layout_nebeneinander(profile, zellen, reihen, spalten, luecke_m=Non
             if erstes:
                 dx, dy = 0.0, 0.0  # erstes Profil 1:1 uebernehmen
                 erstes = False
+                # Cursor an der TATSaeCHLICHEN rechten Kante des 1:1-Profils
+                # fortsetzen (nicht an 0 + breite - wichtig falls xmin != 0)
+                cursor_x = e.xMaximum() + luecke
             else:
-                dx = cursor_x - e.xMinimum()  # nur X-Verschiebung
+                if cursor_x is None:
+                    dx = 0.0
+                    cursor_x = e.xMaximum() + luecke
+                else:
+                    dx = cursor_x - e.xMinimum()  # nur X-Verschiebung
+                    cursor_x += e.width() + luecke
                 dy = 0.0                      # Y bleibt gleich
             ergebnis.append((profile[idx], dx, dy))
-            cursor_x += e.width() + luecke
     return ergebnis
 
 
@@ -818,6 +893,36 @@ def _gruppen_einfuege_order(punkt_layer, raster_layer, shape_layer):
         reihenfolge.append(raster_layer)
     reihenfolge.extend(shape_layer or [])
     return reihenfolge
+
+
+def _geplante_pfade(profil_zuordnungen, zielordner, spiegeln, x_null,
+                    raster_ueberspringen, koordinatenraster, tafel_name):
+    """Sammelt ALLE Dateipfade, die tafel_exportieren schreiben wird -
+    fuer die Vorab-Sicherheitspruefung (Kollision/Guard) vor dem ersten Schreiben."""
+    pfade = []
+    for eintrag in profil_zuordnungen:
+        if eintrag is None:
+            continue
+        profil, dx, dy = eintrag
+        skip_namen = getattr(profil, "raster_gruppen_namen", set()) or set()
+        for clone in profil.vektor_layer:
+            if (raster_ueberspringen or koordinatenraster) and (
+                clone.name() in skip_namen or "koordinatenraster" in clone.name().lower()
+            ):
+                continue
+            pfade.append(os.path.join(
+                zielordner, f"{profil.name}_{_dateiname_sauber(clone.name())}_layout.shp"
+            ))
+        if profil.raster:
+            pfade.append(os.path.join(zielordner, f"{profil.name}_layout.vrt"))
+    if koordinatenraster:
+        pfade.append(os.path.join(zielordner, "Koordinatenraster_layout.shp"))
+        pfade.append(os.path.join(zielordner, "Koordinatenraster_Beschriftung_layout.shp"))
+    name = (tafel_name or "Tafel.qgz").strip() or "Tafel.qgz"
+    if not name.lower().endswith(".qgz"):
+        name += ".qgz"
+    pfade.append(os.path.join(zielordner, _dateiname_sauber(name)))
+    return pfade
 
 
 def tafel_exportieren(profil_zuordnungen, zielordner, spiegeln=None, x_null=None,
@@ -833,6 +938,22 @@ def tafel_exportieren(profil_zuordnungen, zielordner, spiegeln=None, x_null=None
     """
     os.makedirs(zielordner, exist_ok=True)
     zielordner = os.path.abspath(zielordner)
+    # SICHERHEIT: alle geplanten Exportpfade VOR dem ersten Schreiben sammeln,
+    # auf Kollisionen (doppelte Namen) und gegen saemtliche Originaldateien pruefen.
+    alle_quellen = []
+    for eintrag in profil_zuordnungen:
+        if eintrag is not None:
+            alle_quellen.extend(eintrag[0].quell_pfade())
+    guard_zielordner_vs_quellen(zielordner, alle_quellen)
+    geplante = _geplante_pfade(profil_zuordnungen, zielordner, spiegeln, x_null,
+                               raster_ueberspringen, koordinatenraster, tafel_name)
+    seen = set()
+    for p in geplante:
+        if p in seen:
+            raise Exception(f"SICHERHEIT: doppelte Export-Datei geplant (Namenskollision): {p}")
+        seen.add(p)
+        guard_ziel_vs_quelle(p, alle_quellen)
+    log(f"Sicherheitspruefung OK: {len(geplante)} Export-Datei(en) geplant, Zielordner enthaelt keine Originale")
     crs = QgsCoordinateReferenceSystem(EPSG)
     out = QgsProject()
     out.setCrs(crs)
@@ -875,6 +996,14 @@ def tafel_exportieren(profil_zuordnungen, zielordner, spiegeln=None, x_null=None
                 ev = vl.extent()
                 log(f"    Vektor-Extent nach dx/dy: ({ev.xMinimum():.3f}, {ev.yMinimum():.3f}, {ev.xMaximum():.3f}, {ev.yMaximum():.3f})")
                 out.addMapLayer(vl, False)
+                qml_pfad = os.path.splitext(shp_pfad)[0] + ".qml"
+                if os.path.exists(qml_pfad):
+                    try:
+                        res = vl.loadNamedStyle(qml_pfad)
+                        ok_style = res[0] if isinstance(res, tuple) else bool(res)
+                        log(f"    loadNamedStyle auf exportierten Layer: {'OK' if ok_style else 'FEHLER ' + str(res)} ({os.path.basename(qml_pfad)})")
+                    except Exception as style_fehler:
+                        log(f"    loadNamedStyle fehlgeschlagen: {style_fehler}")
                 if mem.wkbType() == _WKB_POINT:
                     punkte_layer.append(vl)
                 else:
@@ -962,7 +1091,10 @@ def _punkt_layer_exportieren(name, feld_name, punkte, zielordner, quell_pfade):
         f.setAttribute(feld_name, wert)
         f.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(x, y)))
         feats.append(f)
-    mem.dataProvider().addFeatures(feats)
+    res = mem.dataProvider().addFeatures(feats)
+    ok = res[0] if isinstance(res, tuple) else bool(res)
+    if not ok or mem.featureCount() != len(feats):
+        raise Exception(f"addFeatures/Featurezahl fehlerhaft bei '{name}'")
     mem.updateExtents()
     pfad = os.path.join(zielordner, f"{name}_layout.shp")
     guard_ziel_vs_quelle(pfad, quell_pfade)
@@ -983,25 +1115,28 @@ def hinweis_exportieren(text, x, y, zielordner, quell_pfade):
 
 
 def _raster_rechts(profil):
-    """Rechter Rand des Orthobilds (Raster) eines Profils, sonst None."""
+    """Rechter Rand des Orthobilds (Raster) eines Profils, sonst None.
+    Fallback ueber _gt_bbox (beruecksichtigt auch Rotationsterme gt[2]/gt[4])."""
     if profil.raster_layer is not None:
         e = profil.raster_layer.extent()
         if _rect_gueltig(e):
             return e.xMaximum()
     if profil.raster:
-        gt = profil.raster["geotransform"]
-        return gt[0] + profil.raster["breite"] * gt[1]
+        bbox = _gt_bbox(profil.raster["geotransform"], profil.raster["breite"], profil.raster["hoehe"])
+        return bbox[2]
     return None
 
 
 def _raster_links(profil):
-    """Linker Rand des Orthobilds (Raster) eines Profils, sonst None."""
+    """Linker Rand des Orthobilds (Raster) eines Profils, sonst None.
+    Fallback ueber _gt_bbox (beruecksichtigt auch Rotationsterme gt[2]/gt[4])."""
     if profil.raster_layer is not None:
         e = profil.raster_layer.extent()
         if _rect_gueltig(e):
             return e.xMinimum()
     if profil.raster:
-        return profil.raster["geotransform"][0]
+        bbox = _gt_bbox(profil.raster["geotransform"], profil.raster["breite"], profil.raster["hoehe"])
+        return bbox[0]
     return None
 
 
@@ -1126,6 +1261,8 @@ def koordinatenraster_exportieren(zielordner, xmin, xmax, ymin, ymax, quell_pfad
     """Automatisches Koordinatenraster (nur X-/Y-Achse mit Ticks + Beschriftung,
     wie das Originalraster von Profil A) als NEUE Dateien im Zielordner.
     X-Achse geht 10 cm ueber den Extent hinaus und endet auf einem 10-cm-Wert."""
+    if not (math.isfinite(tick_m) and tick_m > 0) or not (math.isfinite(label_m) and label_m > 0):
+        raise ValueError("tick_m und label_m muessen endlich und > 0 sein")
     for alt in os.listdir(zielordner):
         if alt.lower().startswith("koordinatenraster") and "_layout." in alt.lower():
             try:
@@ -1152,7 +1289,10 @@ def koordinatenraster_exportieren(zielordner, xmin, xmax, ymin, ymax, quell_pfad
         f = QgsFeature(mem_lin.fields())
         f.setGeometry(QgsGeometry.fromPolyline([QgsPoint(a[0], a[1]), QgsPoint(b[0], b[1])]))
         feats.append(f)
-    mem_lin.dataProvider().addFeatures(feats)
+    res = mem_lin.dataProvider().addFeatures(feats)
+    ok = res[0] if isinstance(res, tuple) else bool(res)
+    if not ok or mem_lin.featureCount() != len(feats):
+        raise Exception("addFeatures/Featurezahl fehlerhaft bei 'Koordinatenraster'")
     mem_lin.updateExtents()
     try:
         sym = mem_lin.renderer().symbol()
@@ -1179,7 +1319,10 @@ def koordinatenraster_exportieren(zielordner, xmin, xmax, ymin, ymax, quell_pfad
         f.setAttribute("text", text)
         f.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(x, y)))
         feats.append(f)
-    mem_lab.dataProvider().addFeatures(feats)
+    res = mem_lab.dataProvider().addFeatures(feats)
+    ok = res[0] if isinstance(res, tuple) else bool(res)
+    if not ok or mem_lab.featureCount() != len(feats):
+        raise Exception("addFeatures/Featurezahl fehlerhaft bei 'Koordinatenraster_Beschriftung'")
     mem_lab.updateExtents()
     try:
         s = QgsPalLayerSettings()
