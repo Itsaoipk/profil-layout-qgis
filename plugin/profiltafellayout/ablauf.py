@@ -33,7 +33,7 @@ class Ablauf:
             return
         daten = self._dialog.ergebnis()
         protokoll_einrichten(daten["zielordner"])
-        log(f"Modus: {daten['modus']} | {len(daten['dateien'])} Profil(e) | Zielordner: {daten['zielordner']}")
+        log(f"Modus: {daten['modus']} | {len(daten['dateien'])} Profil(e) | Zielordner: {daten['zielordner']} | Tafel-Datei: {daten.get('dateiname', 'Tafel.qgz')}")
         for p in daten["dateien"]:
             log(f"  Quelle: {p}")
         if daten["modus"] == MODUS_NEBENEINANDER:
@@ -62,7 +62,7 @@ class Ablauf:
         for eintrag in layout:
             if eintrag is not None:
                 log(f"  Layout '{eintrag[0].name}': dx={eintrag[1]:.3f} dy={eintrag[2]:.3f}")
-        tafel_pfad = tafel_exportieren(layout, daten["zielordner"])
+        tafel_pfad = tafel_exportieren(layout, daten["zielordner"], tafel_name=daten.get("dateiname", "Tafel.qgz"))
         log(f"FERTIG Nebeneinander: {tafel_pfad}")
         self._tafel_oeffnen(tafel_pfad)
         QMessageBox.information(
@@ -129,6 +129,7 @@ class Ablauf:
             zuordnungen, daten["zielordner"], spiegeln=spiegeln, x_null=None,
             koordinatenraster=False,
             raster_ueberspringen=True,
+            tafel_name=daten.get("dateiname", "Tafel.qgz"),
         )
         self._tafel_oeffnen(tafel_pfad)
 
