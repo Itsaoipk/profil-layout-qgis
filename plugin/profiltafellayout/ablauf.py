@@ -12,48 +12,6 @@ class Ablauf:
         self.iface = iface
         self._dialog = None
 
-    def _raster_addon(self):
-        """Sucht das Koordinatenraster-Addon 'profilkoordinatensystem' robust:
-        erst geladene Plugins (Key/Name), dann loadPlugin-Versuch. Rueckgabe
-        Addon-Objekt oder None; loggt die vorhandenen Plugin-Keys."""
-        try:
-            import qgis.utils
-            pl = qgis.utils.plugins
-            for key in ("profilkoordinatensystem", "profil_raster", "koordinatenraster"):
-                if key in pl:
-                    return pl[key]
-            for key, addon in pl.items():
-                if "raster" in key.lower() or "koordinat" in key.lower():
-                    log(f"Koordinatenraster-Addon als Plugin-Key '{key}' erkannt.")
-                    return addon
-            try:
-                if qgis.utils.loadPlugin("profilkoordinatensystem"):
-                    addon = qgis.utils.plugins.get("profilkoordinatensystem")
-                    if addon is not None:
-                        return addon
-            except Exception as lade_fehler:
-                log(f"loadPlugin('profilkoordinatensystem') fehlgeschlagen: {lade_fehler}")
-            log(f"Addon 'profilkoordinatensystem' nicht gefunden. Geladene Plugins: {sorted(pl.keys())}")
-        except Exception as fehler:
-            log(f"Addon-Erkennung fehlgeschlagen: {fehler}")
-        return None
-
-    def _raster_addon_vorhanden(self):
-        return self._raster_addon() is not None
-
-    def _raster_addon_starten(self):
-        """Startet das Koordinatenraster-Addon (sein Dialog; Nutzer klickt selbst)."""
-        addon = self._raster_addon()
-        if addon is None:
-            return False
-        try:
-            addon.run()
-            log("Koordinatenraster-Addon 'profilkoordinatensystem' gestartet (Dialog vom Nutzer bedient).")
-            return True
-        except Exception as fehler:
-            log(f"Addon-Start fehlgeschlagen: {fehler} -> Fallback auf eingebautes Raster.")
-            return False
-
     def _tafel_oeffnen(self, tafel_pfad):
         """Neu erstellte Tafel.qgz in QGIS oeffnen und auf alle Layer zoomen."""
         try:
@@ -165,22 +123,15 @@ class Ablauf:
         )
 
         zuordnungen = [(links, dx_links, 0.0), (rechts, dx_rechts, 0.0)]
-        # Kreuzschnitt: NIEMALS ein Quell-Koordinatenraster mitimportieren.
-        # Raster kommt vom Addon 'profilkoordinatensystem' (Nutzer klickt durch);
-        # Fallback nur wenn Addon fehlt: eingebautes Raster.
-        addon = self._raster_addon() if erg["koordinatenraster"] else None
+        # Kreuzschnitt: NIEMALS ein Quell-Koordinatenraster mitimportieren;
+        # stattdessen das eingebaute automatische Raster (Checkbox).
+        # (Addon-Auto-Start wurde auf Wunsch entfernt.)
         tafel_pfad = tafel_exportieren(
             zuordnungen, daten["zielordner"], spiegeln=spiegeln, x_null=None,
-            koordinatenraster=erg["koordinatenraster"] and addon is None,
+            koordinatenraster=erg["koordinatenraster"],
             raster_ueberspringen=True,
         )
         self._tafel_oeffnen(tafel_pfad)
-        if erg["koordinatenraster"]:
-            if addon is not None:
-                if not self._raster_addon_starten():
-                    log("Koordinatenraster: Addon-Start fehlgeschlagen -> eingebautes Raster als Fallback.")
-            else:
-                log("Koordinatenraster: Addon nicht gefunden -> eingebautes Raster verwendet.")
 
         quell_pfade = links.quell_pfade() + rechts.quell_pfade()
 
