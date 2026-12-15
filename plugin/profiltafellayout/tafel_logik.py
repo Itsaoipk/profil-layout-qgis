@@ -114,6 +114,72 @@ def _finde_datei_smart(basename, start_dir, max_ebenen=2, max_eintraege=5000):
     return None
 
 
+def _finde_dateien_smart(basename, start_dir, max_ebenen=2, max_eintraege=5000, max_treffer=10):
+    """ALLE Dateien mit diesem Basename (direkt, dann rekursiv hoch), capped."""
+    if not basename:
+        return []
+    start_dir = os.path.abspath(start_dir)
+    cand = os.path.join(start_dir, basename)
+    treffer = [cand] if os.path.exists(cand) else []
+    zaehler = 0
+    verzeichnis = start_dir
+    for _ in range(max_ebenen + 1):
+        for wurzel, _dirs, dateien in os.walk(verzeichnis):
+            zaehler += len(dateien)
+            if zaehler > max_eintraege:
+                return treffer
+            if basename in dateien:
+                treffer.append(os.path.join(wurzel, basename))
+                if len(treffer) >= max_treffer:
+                    return treffer
+        parent = os.path.dirname(verzeichnis)
+        if parent == verzeichnis:
+            break
+        verzeichnis = parent
+    return treffer
+
+
+def _qgz_gespeicherte_extents(qgz_pfad):
+    """Im .qgz gespeicherte Layer-Extents (zip -> .qgs XML), Key = Layername."""
+    import zipfile
+    import xml.etree.ElementTree as ET
+    ext = {}
+    try:
+        with zipfile.ZipFile(qgz_pfad) as z:
+            qgs = [n for n in z.namelist() if n.endswith(".qgs")][0]
+            root = ET.fromstring(z.read(qgs))
+        for ml in root.iter("maplayer"):
+            if (ml.get("type") or "") != "raster":
+                continue
+            name = ml.findtext("layername") or ""
+            e = ml.find("extent")
+            if e is not None:
+                try:
+                    ext[name] = (
+                        float(e.findtext("xmin")), float(e.findtext("ymin")),
+                        float(e.findtext("xmax")), float(e.findtext("ymax")),
+                    )
+                except (TypeError, ValueError):
+                    pass
+    except Exception as fehler:
+        log(f"  .qgz-Extents nicht lesbar: {fehler}")
+    return ext
+
+
+def _gt_bbox(gt, breite, hoehe):
+    """Bounding Box einer (ggf. rotierten) GeoTransform."""
+    ulx, pw, rx, uly, ry, ph = gt
+    pts = [
+        (ulx, uly),
+        (ulx + breite * pw, uly + breite * ry),
+        (ulx + hoehe * rx, uly + hoehe * ph),
+        (ulx + breite * pw + hoehe * rx, uly + breite * ry + hoehe * ph),
+    ]
+    xs = [p[0] for p in pts]
+    ys = [p[1] for p in pts]
+    return (min(xs), min(ys), max(xs), max(ys))
+
+
 def raster_quelle_abs(qgz_pfad, layer):
     """Rasterquelle absolut aufloesen.
 
@@ -134,12 +200,46 @@ def raster_quelle_abs(qgz_pfad, layer):
         log(f"  Raster-Quelle (Layer selbst): {quelle}")
         return quelle
     log(f"  Raster-Quelle fehlt, suche Fallback: {quelle}")
-    gefunden = _finde_datei_smart(
+    kandidaten = _finde_dateien_smart(
         os.path.basename(quelle), os.path.dirname(qgz_pfad)
     )
-    if gefunden:
-        log(f"  Raster per Basename-Suche gefunden: {quelle} -> {gefunden}")
-        return gefunden
+    if kandidaten:
+        # Kandidaten mit abweichender Georeferenz ausschliessen: gespeicherten
+        # Layer-Extent aus der .qgz mit Datei-GT-BBox vergleichen.
+        gespeichert = _qgz_gespeicherte_extents(qgz_pfad).get(layer.name())
+        beste = None
+        beste_diff = None
+        for cand in kandidaten:
+            try:
+                info = gdal_raster_info(cand)
+                bbox = _gt_bbox(info["geotransform"], info["breite"], info["hoehe"])
+            except Exception as fehler:
+                log(f"  Kandidat nicht lesbar ({cand}): {fehler}")
+                continue
+            diff = None
+            if gespeichert:
+                sx0, sy0, sx1, sy1 = gespeichert
+                diff = max(
+                    abs(bbox[0] - sx0), abs(bbox[1] - sy0),
+                    abs(bbox[2] - sx1), abs(bbox[3] - sy1),
+                )
+            log(
+                f"  Fallback-Kandidat: {cand} bbox=({bbox[0]:.4f}, {bbox[1]:.4f}, "
+                f"{bbox[2]:.4f}, {bbox[3]:.4f}) diff_zum_qgz_extent="
+                + (f"{diff:.4f} m" if diff is not None else "n/a")
+            )
+            if gespeichert is None:
+                if beste is None:
+                    beste, beste_diff = cand, None
+            elif diff is not None and (beste_diff is None or diff < beste_diff):
+                beste, beste_diff = cand, diff
+        if beste is None and kandidaten:
+            beste = kandidaten[0]
+        if beste is not None:
+            if gespeichert is not None and beste_diff is not None and beste_diff > 0.5:
+                log(f"  WARNUNG: bester Fallback weicht {beste_diff:.3f} m vom gespeicherten Extent ab!")
+            log(f"  Raster per Basename-Suche gefunden: {quelle} -> {beste}")
+            return beste
     basis, ext = os.path.splitext(quelle)
     if ext.lower() in (".tif", ".tiff"):
         vrt_gefunden = _finde_datei_smart(
