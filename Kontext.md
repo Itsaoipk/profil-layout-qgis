@@ -1,13 +1,13 @@
-# Kontext.md — ProfilTafellayout (Stand: v1.0.41)
+# Kontext.md — ProfilTafellayout (Stand: v1.0.42)
 
 QGIS-Plugin **ProfilTafellayout** (Python/PyQGIS, QGIS 3.44.12, Windows, Qt6/PyQt6) im privaten Repo `Itsaoipk/profil-layout-qgis`.
 Kombiniert Profil-Projekte (.qgz, EPSG:25832; X = Meter ab Profilanfang, Y = Höhe m NHN) zu einer Auswertetafel ("Tafel").
 
 ## Aktueller Stand
 
-- **Version:** 1.0.41 (Branch `vibe/profil-tafellayout-v1.0.41`)
-- **Offene PRs (bitte in dieser Reihenfolge mergen):** #42 (v1.0.38), #43 (v1.0.39), #44 (v1.0.40), #45 (v1.0.41)
-- **Danach installieren:** ZIP `releases/profiltafellayout-1.0.40.zip` → QGIS schließen → Plugin-Ordner inkl. `__pycache__` ersetzen → Neustart → Version 1.0.40 im Plugin-Manager prüfen
+- **Version:** 1.0.42 (Branch `vibe/profil-tafellayout-v1.0.42`)
+- **Offene PRs (bitte in dieser Reihenfolge mergen):** #42 (v1.0.38), #43 (v1.0.39), #44 (v1.0.40), #45 (v1.0.41), #46 (v1.0.42)
+- **Danach installieren:** ZIP `releases/profiltafellayout-1.0.42.zip` → QGIS schließen → Plugin-Ordner inkl. `__pycache__` ersetzen → Neustart → Version 1.0.42 im Plugin-Manager prüfen
 - **Letzte Nutzer-Tests:** Nebeneinander und Kreuzschnitt funktionieren („Hat alles geklappt“)
 
 ## Funktionsumfang

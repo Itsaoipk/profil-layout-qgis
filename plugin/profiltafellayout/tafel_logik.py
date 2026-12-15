@@ -1016,25 +1016,39 @@ def _rand(profil, rechts=True):
 
 def spiegelachse_standard(profil_links, profil_rechts=None, spiegeln_seite="rechts", abstand_m=0.10):
     """Standard-Spiegelachse im Kreuzschnitt. Rueckgabe x_E oder None (keins).
+
     - spiegeln_seite="rechts": linkes Profil 1:1, rechtes gespiegelt.
-      x_E = (rechterRand(links) + rechterRand(rechts)) / 2 + 0,10 m
-      -> Luecke = exakt 20 cm.
+      x_E = (rechterRand(links) + rechterRand(rechts)) / 2 + abstand_m
+      -> Luecke = exakt 2*abstand_m (20 cm).
     - spiegeln_seite="links": linkes Profil gespiegelt, rechtes 1:1.
-      x_E = (linkerRand(links) + linkerRand(rechts)) / 2 - 0,10 m
-      -> Luecke = exakt 20 cm.
-    Basis: Orthobild-/Raster-Raender (sichtbar), nicht Beschriftungs-Ausdehnung."""
+      x_E = (linkerRand(links) + linkerRand(rechts)) / 2 - abstand_m
+      -> Luecke = exakt 2*abstand_m (20 cm).
+    - spiegeln_seite="keins": None (kein Spiegeln; Luecke regelt der Aufrufer).
+    Basis: Orthobild-/Raster-Raender (sichtbar), nicht Beschriftungs-Ausdehnung.
+    Wirft ValueError bei ungueltigen Parametern oder wenn die errechnete
+    Luecke nicht exakt 2*abstand_m ist (Plausibilitaets-Guard).
+    """
     if spiegeln_seite == "keins" or profil_rechts is None:
         return None
+    if abstand_m < 0:
+        raise ValueError("abstand_m darf nicht negativ sein.")
     if spiegeln_seite == "rechts":
         rl = _rand(profil_links, rechts=True)
         rr = _rand(profil_rechts, rechts=True)
         xE = (rl + rr) / 2.0 + abstand_m
-        log(f"Spiegelachse (rechts gespiegelt): rechter Rand links={rl:.4f} m, rechts={rr:.4f} m -> x_E = {xE:.4f} m (Luecke = 20 cm)")
-    else:
+        neuer_linker_rand = 2.0 * xE - rr  # gespiegelter rechter Rand des rechten Profils
+        luecke = neuer_linker_rand - rl
+    elif spiegeln_seite == "links":
         ll = _rand(profil_links, rechts=False)
         lr = _rand(profil_rechts, rechts=False)
         xE = (ll + lr) / 2.0 - abstand_m
-        log(f"Spiegelachse (links gespiegelt): linker Rand links={ll:.4f} m, rechts={lr:.4f} m -> x_E = {xE:.4f} m (Luecke = 20 cm)")
+        neuer_rechter_rand = 2.0 * xE - ll  # gespiegelter linker Rand des linken Profils
+        luecke = lr - neuer_rechter_rand
+    else:
+        raise ValueError(f"Ungueltige Spiegelseite: {spiegeln_seite!r} (erwartet: rechts/links/keins)")
+    if abs(luecke - 2.0 * abstand_m) > 1e-8:
+        raise ValueError(f"Profilabstand fehlerhaft: {luecke:.4f} m (erwartet {2.0 * abstand_m:.4f} m)")
+    log(f"Spiegelachse ({spiegeln_seite} gespiegelt): x_E = {xE:.4f} m, Luecke = {luecke:.4f} m (Soll {2.0 * abstand_m:.2f} m)")
     return xE
 
 
@@ -1075,18 +1089,35 @@ def _koordinatenraster_geometrie(x0, x1, y0, y1, tick_m=0.10, label_m=0.50,
     return linien, beschriftungen
 
 
-def _style_schreiben(mem, qml_pfad):
-    """Aktuellen Style des Memory-Layers als .qml schreiben (QGIS-3.44-API)."""
+def _style_schreiben(layer, qml_pfad):
+    """Aktuellen Style des Layers als .qml schreiben.
+
+    Primaer: QgsMapLayerStyle (stabile QGIS-3.44-API, siehe v1.0.23-Fix).
+    Fallback: saveNamedStyle - tupel-sicher auswerten, denn der Rueckgabetyp
+    variiert je nach QGIS-Version/Overload (bool ODER (bool, meldung));
+    zusaetzlich Datei-Existenz pruefen.
+    """
     try:
         style = QgsMapLayerStyle()
-        style.readFromLayer(mem)
+        style.readFromLayer(layer)
         xml = style.xmlData()
         if xml:
             with open(qml_pfad, "w", encoding="utf-8") as fh:
                 fh.write(xml)
+            log(f"QML-Stil gespeichert (QgsMapLayerStyle): {qml_pfad}")
             return True
     except Exception as fehler:
-        log(f"  Style fuer Zusatzlayer fehlgeschlagen: {fehler}")
+        log(f"  QgsMapLayerStyle fehlgeschlagen: {fehler}")
+    try:
+        res = layer.saveNamedStyle(qml_pfad)
+        erfolg = res[0] if isinstance(res, tuple) else bool(res)
+        if erfolg and os.path.exists(qml_pfad):
+            log(f"QML-Stil gespeichert (saveNamedStyle): {qml_pfad}")
+            return True
+        log(f"  saveNamedStyle meldet Fehler: {res}")
+    except Exception as fehler:
+        log(f"  FEHLER beim Speichern des Layerstils: {fehler}")
+    log(f"  QML-Stil NICHT gespeichert: {qml_pfad}")
     return False
 
 
