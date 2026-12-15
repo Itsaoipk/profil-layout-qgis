@@ -1,11 +1,21 @@
-"""ProfilTafellayout-Plugin.
+# -*- coding: utf-8 -*-
 
-Menueeintrag unter Erweiterungen -> ProfilTafellayout -> "Tafel erstellen ...".
-Startet Dialog 1 (Profil-.qgz-Dateien oder Ordner waehlen, Modus
-"Nebeneinander"/"Kreuzschnitt") und dann den passenden Folge-Dialog.
+"""
+ProfilTafellayout-Plugin für QGIS 3.
+
+Menü:
+Erweiterungen -> ProfilTafellayout -> Tafel erstellen ...
+
+Ablauf:
+1. Auswahl von Profil-.qgz-Dateien oder einem Ordner.
+2. Auswahl des Modus:
+   - Nebeneinander
+   - Kreuzschnitt
+3. Öffnen des passenden Folgedialogs.
 """
 
 import os
+import traceback
 
 from qgis.PyQt.QtWidgets import QAction, QMessageBox
 from qgis.PyQt.QtGui import QIcon
@@ -14,40 +24,108 @@ from .ablauf import Ablauf
 
 
 class ProfilTafellayoutPlugin:
+    """Hauptklasse des QGIS-Plugins."""
 
     def __init__(self, iface):
         self.iface = iface
         self.aktion = None
-        self.ablauf = Ablauf(iface)
+        self.ablauf = None
+
+        self.plugin_verzeichnis = os.path.dirname(__file__)
 
     def initGui(self):
-        icon_pfad = os.path.join(os.path.dirname(__file__), "icon.svg")
+        """Registriert Menüeintrag und Toolbar-Symbol."""
+
+        if self.aktion is not None:
+            return
+
+        icon_pfad = os.path.join(
+            self.plugin_verzeichnis,
+            "icon.svg"
+        )
+
+        if os.path.isfile(icon_pfad):
+            icon = QIcon(icon_pfad)
+        else:
+            icon = QIcon()
+
         self.aktion = QAction(
-            QIcon(icon_pfad),
+            icon,
             "Tafel erstellen ...",
             self.iface.mainWindow()
         )
+
         self.aktion.setToolTip(
-            "Mehrere Profile (.qgz) zu einer Auswertungs-Tafel kombinieren"
+            "Mehrere Profile (.qgz) zu einer "
+            "Auswertungs-Tafel kombinieren"
         )
+
         self.aktion.triggered.connect(self.starten)
-        self.iface.addPluginToMenu("ProfilTafellayout", self.aktion)
+
+        self.iface.addPluginToMenu(
+            "ProfilTafellayout",
+            self.aktion
+        )
+
         self.iface.addToolBarIcon(self.aktion)
 
     def unload(self):
-        if self.aktion:
-            self.iface.removePluginMenu("ProfilTafellayout", self.aktion)
-            self.iface.removeToolBarIcon(self.aktion)
+        """Entfernt Menüeintrag und Toolbar-Symbol."""
+
+        if self.aktion is not None:
+
+            self.iface.removePluginMenu(
+                "ProfilTafellayout",
+                self.aktion
+            )
+
+            self.iface.removeToolBarIcon(
+                self.aktion
+            )
+
+            try:
+                self.aktion.triggered.disconnect(self.starten)
+            except Exception:
+                pass
+
+            self.aktion.deleteLater()
             self.aktion = None
 
+        self.ablauf = None
+
     def starten(self):
+        """Startet den Dialogablauf des Plugins."""
+
         try:
+            if self.ablauf is None:
+                self.ablauf = Ablauf(self.iface)
+
             self.ablauf.starten()
+
         except Exception as fehler:
-            from .protokoll import log
-            log(f"FEHLER: {fehler}")
+
+            fehlermeldung = traceback.format_exc()
+
+            try:
+                from .protokoll import log
+
+                log(
+                    "FEHLER beim Starten von "
+                    "ProfilTafellayout:\n"
+                    + fehlermeldung
+                )
+
+            except Exception:
+                pass
+
             QMessageBox.critical(
                 self.iface.mainWindow(),
-                "ProfilTafellayout",
-                str(fehler)
+                "ProfilTafellayout - Fehler",
+                (
+                    "Beim Starten des Plugins "
+                    "ist ein Fehler aufgetreten.\n\n"
+                    f"{fehler}\n\n"
+                    "Weitere Informationen stehen "
+                    "gegebenenfalls im Plugin-Protokoll."
+                )
             )
