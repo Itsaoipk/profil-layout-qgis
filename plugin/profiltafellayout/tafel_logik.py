@@ -821,7 +821,8 @@ def _gruppen_einfuege_order(punkt_layer, raster_layer, shape_layer):
 
 
 def tafel_exportieren(profil_zuordnungen, zielordner, spiegeln=None, x_null=None,
-                     koordinatenraster=False, raster_ueberspringen=False):
+                     koordinatenraster=False, raster_ueberspringen=False,
+                     tafel_name="Tafel.qgz"):
     """Exportiert alle Profile als *_layout.shp / *_layout.vrt + Tafel.qgz.
 
     profil_zuordnungen: Liste (ProfilQuelle, dx, dy) oder None.
@@ -929,7 +930,10 @@ def tafel_exportieren(profil_zuordnungen, zielordner, spiegeln=None, x_null=None
                     out.addMapLayer(vl, False)
                     rg.addLayer(vl)
 
-    tafel_pfad = os.path.join(zielordner, "Tafel.qgz")
+    tafel_name = (tafel_name or "Tafel.qgz").strip() or "Tafel.qgz"
+    if not tafel_name.lower().endswith(".qgz"):
+        tafel_name += ".qgz"
+    tafel_pfad = os.path.join(zielordner, _dateiname_sauber(tafel_name))
     guard_ziel_vs_quelle(tafel_pfad, alle_quellen)
     if not out.write(tafel_pfad):
         raise Exception(f"Tafel.qgz konnte nicht geschrieben werden: {tafel_pfad}")

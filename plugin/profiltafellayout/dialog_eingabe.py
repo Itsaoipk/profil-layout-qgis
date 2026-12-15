@@ -71,6 +71,13 @@ class DialogEingabe(QDialog):
         ziel_zeile.addWidget(self.ziel_button)
         layout.addLayout(ziel_zeile)
 
+        datei_zeile = QHBoxLayout()
+        datei_zeile.addWidget(QLabel("Dateiname der Tafel:"))
+        self.dateiname_edit = QLineEdit("Tafel.qgz")
+        self.dateiname_edit.setPlaceholderText("Tafel.qgz")
+        datei_zeile.addWidget(self.dateiname_edit)
+        layout.addLayout(datei_zeile)
+
         modus_box = QGroupBox("Modus")
         modus_layout = QVBoxLayout(modus_box)
         self.radio_nebeneinander = QRadioButton("Nebeneinander (Grid aus Profilen)")
@@ -154,8 +161,12 @@ class DialogEingabe(QDialog):
             if self.radio_kreuzschnitt.isChecked()
             else MODUS_NEBENEINANDER
         )
+        name = self.dateiname_edit.text().strip() or "Tafel.qgz"
+        if not name.lower().endswith(".qgz"):
+            name += ".qgz"
         return {
             "dateien": list(self._dateien),
             "zielordner": os.path.abspath(self.ziel_edit.text().strip()),
+            "dateiname": name,
             "modus": modus,
         }
