@@ -1,7 +1,7 @@
 [general]
 name=ProfilTafellayout
 description=Kombiniert mehrere Profil-Projekte (.qgz) zu einer Auswertungs-Tafel: Modus "Nebeneinander" (frei waehlbares Grid, Profile nur verschoben) oder "Kreuzschnitt" (zwei Profile, Schnittpunkt E, optionale Spiegelung). Originale werden nie veraendert; Ausgabe als neue *_layout.* Dateien + Tafel.qgz im Zielordner.
-version=1.0.39
+version=1.0.40
 qgisMinimumVersion=3.44
 author=Itsaoipk
 email=itsaoipk@example.com
