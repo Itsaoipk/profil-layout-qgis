@@ -180,28 +180,40 @@ def _gt_bbox(gt, breite, hoehe):
     return (min(xs), min(ys), max(xs), max(ys))
 
 
-def raster_quelle_abs(qgz_pfad, layer):
+def raster_quelle_abs(qgz_pfad, layer, home=None):
     """Rasterquelle absolut aufloesen.
 
     WICHTIG fuer Vektor/Raster-Konsistenz: bevorzugt wird die EIGENE Quelldatei
-    des Layers (exakt die Pixel, die QGIS im Projekt anzeigt). <basis>_profil.vrt
-    wird nur als Fallback genutzt, wenn die Layer-Quelle nicht existiert —
-    eine abweichende Georeferenz des _profil.vrt wuerde Punkte/Koordinatenraster
-    gegen das Orthobild verschieben.
+    des Layers (exakt die Pixel, die QGIS im Projekt anzeigt). Relative Pfade
+    werden wie QGIS aufgeloest: erst Projekt-Home (homePath), dann .qgz-Ordner,
+    dann dessen Eltern. <basis>_profil.vrt wird nur als Fallback genutzt, wenn die
+    Layer-Quelle nicht existiert \u2014 eine abweichende Georeferenz des
+    _profil.vrt wuerde Punkte/Koordinatenraster gegen das Orthobild verschieben.
     """
-    roh = layer.source().split("|")[0]
+    roh = layer.source().split("|")[0].replace("/", os.sep).replace("\\", os.sep)
+    bases = []
+    if home:
+        bases.append(os.path.abspath(home))
+    qgz_dir = os.path.dirname(os.path.abspath(qgz_pfad))
+    bases.append(qgz_dir)
+    bases.append(os.path.dirname(qgz_dir))
     quelle = roh
     if not os.path.isabs(quelle):
-        quelle = os.path.normpath(
-            os.path.join(os.path.dirname(qgz_pfad), quelle)
-        )
+        for basis in bases:
+            cand = os.path.normpath(os.path.join(basis, quelle))
+            if os.path.exists(cand):
+                quelle = cand
+                break
+        else:
+            quelle = os.path.normpath(os.path.join(qgz_dir, quelle))
     quelle = os.path.abspath(quelle)
     if os.path.exists(quelle):
         log(f"  Raster-Quelle (Layer selbst): {quelle}")
         return quelle
     log(f"  Raster-Quelle fehlt, suche Fallback: {quelle}")
+    start = os.path.abspath(home) if home else os.path.dirname(os.path.abspath(qgz_pfad))
     kandidaten = _finde_dateien_smart(
-        os.path.basename(quelle), os.path.dirname(qgz_pfad)
+        os.path.basename(quelle), start
     )
     if kandidaten:
         # Kandidaten mit abweichender Georeferenz ausschliessen: gespeicherten
@@ -399,7 +411,12 @@ class ProfilQuelle:
                 )
             elif isinstance(layer, QgsRasterLayer):
                 self.raster_layer = layer.clone()
-                pfad = raster_quelle_abs(self.pfad, layer)
+                home = None
+                try:
+                    home = self.projekt.homePath() or None
+                except Exception:
+                    home = None
+                pfad = raster_quelle_abs(self.pfad, layer, home=home)
                 rcrs = layer.crs()
                 log(
                     f"  Rasterlayer '{layer.name()}': valid={layer.isValid()} "
