@@ -57,7 +57,7 @@ Kombiniert Profil-Projekte (.qgz, EPSG:25832; X = Meter ab Profilanfang, Y = Hö
 
 ## Dateien (plugin/profiltafellayout/)
 
-- `__init__.py`, `metadata.txt` (version=1.0.40), `profil_tafellayout_plugin.py` (Menü + Toolbar-Icon), `icon.svg`
+- `__init__.py`, `metadata.txt` (version=1.0.43), `profil_tafellayout_plugin.py` (Menü + Toolbar-Icon), `icon.svg`
 - `ablauf.py` — Flow; `_tafel_oeffnen()` (Auto-Open + zoomToFullExtent in beiden Modi); `_kreuzschnitt` mit Dropdowns + `spiegelachse_standard`
 - `dialog_eingabe.py` — Dateien/Zielordner/Dateiname/Modus
 - `dialog_nebeneinander.py`, `dialog_kreuzschnitt.py`
@@ -70,3 +70,12 @@ Kombiniert Profil-Projekte (.qgz, EPSG:25832; X = Meter ab Profilanfang, Y = Hö
 - **Manueller Zusatz-Versatz im Kreuzschnitt (AE+EB-Workflow)** — vom Nutzer zurückgestellt („wir stellen das zurück“). Idee war ein Spinbox „zusätzlich verschieben um [m]“; unklar war, welches Profil verschoben wird und wie der Wert interpretiert wird. **Zurzeit nicht geplant.** Manuelle Alternative in QGIS: QAD/Move-Feature für Vektoren, GeoTransform-Edit fürs VRT.
 - Automatisches Voreinstellen des „Spiegeln“-Dropdowns anhand des Dateinamens (`_BA`/`_gesamt`) — nur Idee, nicht gewünscht/requested.
 - Auto-Start des Addons `profilkoordinatensystem` nach Kreuzschnitt — versucht (v1.0.34), auf Nutzerwunsch wieder entfernt (v1.0.35), da unzuverlässig.
+
+## Abschluss dieser Arbeitsrunde (15.12.2026)
+
+- Dieser Thread wird geschlossen. **Nächster Schritt des Nutzers:** PRs in Reihenfolge mergen **#42 → #43 → #44 → #45 → #46 → #47**, dann ZIP `releases/profiltafellayout-1.0.43.zip` installieren (QGIS zu → Ordner inkl. `__pycache__` ersetzen → Neustart → Version 1.0.43 prüfen). Danach im Log/Screenshot verifizieren, dass Nebeneinander + Kreuzschnitt weiterhin sauber laufen.
+- **Zurückgestellte Themen für einen neuen Arbeitskreis:**
+  1. **profilkoordinatensystem** (Repo `Itsaoipk/profil-koordinatenraster-qgis`): Im Dialog „Koordinatenraster anpassen“ den oberen **Pfeil-Block** (↑↓←→, „1 Klick = 1 cm“) entfernen, nur die unteren **Zahlenfelder** (Rahmen links/rechts/unten/oben) behalten. Hinweis: Repo ist von der Sandbox aus nicht erreichbar (API 404) — Code wird im neuen Thread per Paste geliefert.
+  2. Manueller Kreuzschnitt-Versatz (siehe oben) — zurückgestellt.
+  3. Prüfbericht Phase 4–5 (Darstellung/Stabilität: Labeling, Speicher, Lebenszyklus-Tests) — noch offen, niedrige Priorität.
+
