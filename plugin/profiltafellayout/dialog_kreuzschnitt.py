@@ -15,7 +15,7 @@ import os
 
 from qgis.PyQt.QtWidgets import (
     QDialog, QVBoxLayout, QGridLayout, QLabel, QComboBox,
-    QGroupBox, QCheckBox, QDialogButtonBox, QMessageBox,
+    QGroupBox, QDialogButtonBox, QMessageBox,
 )
 from qgis.core import QgsPointXY, QgsGeometry
 
@@ -88,19 +88,10 @@ class DialogKreuzschnitt(QDialog):
         ))
         layout.addWidget(regel_box)
 
-        opt_box = QGroupBox("Optionen")
-        opt_layout = QVBoxLayout(opt_box)
-        self.raster_check = QCheckBox(
-            "Koordinatenraster zeichnen (kein Quell-Raster wird mitimportiert; X-/Y-Achse mit "
-            "Sub-Ticks 10 cm + Beschriftung 50 cm; X-Achse +10 cm ueber Extent, endend auf 10-cm-Wert)"
-        )
-        self.raster_check.setChecked(True)
-        opt_layout.addWidget(self.raster_check)
-        self.naegel_check = QCheckBox("Profilnaegel A-E erzeugen (A-D aussen, E am Schnittpunkt)")
-        opt_layout.addWidget(self.naegel_check)
-        self.hinweis_check = QCheckBox("Spiegelhinweis als Text-Layer")
-        opt_layout.addWidget(self.hinweis_check)
-        layout.addWidget(opt_box)
+        layout.addWidget(QLabel(
+            "Hinweis: Es wird kein Quell-Koordinatenraster mitimportiert. "
+            "Achsen/Beschriftung zeichnest du bei Bedarf mit dem Koordinatenraster-Addon selbst."
+        ))
 
         self.button_box = QDialogButtonBox(
             QDialogButtonBox.Ok | QDialogButtonBox.Cancel
@@ -121,7 +112,4 @@ class DialogKreuzschnitt(QDialog):
             "links": self.combo_links.currentIndex(),
             "rechts": self.combo_rechts.currentIndex(),
             "spiegeln": ["rechts", "links", "keins"][s],
-            "koordinatenraster": self.raster_check.isChecked(),
-            "naegel": self.naegel_check.isChecked(),
-            "hinweis": self.hinweis_check.isChecked(),
         }

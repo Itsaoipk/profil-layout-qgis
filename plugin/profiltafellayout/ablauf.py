@@ -75,8 +75,7 @@ class Ablauf:
     def _kreuzschnitt(self, daten):
         from .dialog_kreuzschnitt import DialogKreuzschnitt
         from .tafel_logik import (
-            ProfilQuelle, tafel_exportieren, naegel_exportieren,
-            hinweis_exportieren, transf_punkt, spiegelachse_standard, _rand,
+            ProfilQuelle, tafel_exportieren, spiegelachse_standard, _rand,
         )
 
         if len(daten["dateien"]) != 2:
@@ -119,50 +118,19 @@ class Ablauf:
         log(
             f"Kreuzschnitt: links={daten['dateien'][erg['links']]} rechts={daten['dateien'][erg['rechts']]} "
             f"spiegeln={seite} x_E={xE} dx_links={dx_links:.3f} dx_rechts={dx_rechts:.3f} "
-            f"raster={erg['koordinatenraster']} naegel={erg['naegel']} hinweis={erg['hinweis']}"
+            f"raster_ueberspringen=True (kein eigenes Raster)"
         )
 
         zuordnungen = [(links, dx_links, 0.0), (rechts, dx_rechts, 0.0)]
-        # Kreuzschnitt: NIEMALS ein Quell-Koordinatenraster mitimportieren;
-        # stattdessen das eingebaute automatische Raster (Checkbox).
-        # (Addon-Auto-Start wurde auf Wunsch entfernt.)
+        # Kreuzschnitt: NIEMALS ein Quell-Koordinatenraster mitimportieren und
+        # kein eigenes Raster zeichnen (Achsen macht der Nutzer selbst mit dem
+        # Koordinatenraster-Addon). Naegel/Spiegelhinweis wurden entfernt.
         tafel_pfad = tafel_exportieren(
             zuordnungen, daten["zielordner"], spiegeln=spiegeln, x_null=None,
-            koordinatenraster=erg["koordinatenraster"],
+            koordinatenraster=False,
             raster_ueberspringen=True,
         )
         self._tafel_oeffnen(tafel_pfad)
-
-        quell_pfade = links.quell_pfade() + rechts.quell_pfade()
-
-        if erg["naegel"]:
-            naegel = []
-            for prof, dx_p, label_start, label_end in ((links, dx_links, "A", "B"), (rechts, dx_rechts, "C", "D")):
-                g = prof.profil_linie()
-                if g is None:
-                    continue
-                pl = g.asMultiPolyline()[0] if g.isMultipart() else g.asPolyline()
-                sx = spiegeln.get(prof.name)
-                for punkt, label in ((pl[0], label_start), (pl[-1], label_end)):
-                    naegel.append((
-                        transf_punkt(punkt.x(), sx, dx_p),
-                        punkt.y(),
-                        label,
-                    ))
-            if xE is not None:
-                naegel.append((transf_punkt(xE, None, dx_total), yE, "E"))
-            naegel_exportieren(naegel, daten["zielordner"], quell_pfade)
-
-        if erg["hinweis"] and spiegeln:
-            gespiegelt = next(iter(spiegeln))
-            e = links.ausdehnung()
-            hinweis_exportieren(
-                f"Profil {gespiegelt} gespiegelt um x = {xE:.3f} m",
-                transf_punkt(e.xMinimum(), spiegeln.get(gespiegelt), dx_links),
-                e.yMaximum(),
-                daten["zielordner"],
-                quell_pfade,
-            )
 
         QMessageBox.information(
             self.iface.mainWindow(),
