@@ -72,9 +72,9 @@ class DialogEingabe(QDialog):
         layout.addLayout(ziel_zeile)
 
         datei_zeile = QHBoxLayout()
-        datei_zeile.addWidget(QLabel("Dateiname der Tafel:"))
-        self.dateiname_edit = QLineEdit("Tafel.qgz")
-        self.dateiname_edit.setPlaceholderText("Tafel.qgz")
+        datei_zeile.addWidget(QLabel("Dateiname:"))
+        self.dateiname_edit = QLineEdit()  # leer = Default Tafel.qgz
+        self.dateiname_edit.setToolTip("Leer lassen = Tafel.qgz; .qgz wird automatisch angehaengt.")
         datei_zeile.addWidget(self.dateiname_edit)
         layout.addLayout(datei_zeile)
 
