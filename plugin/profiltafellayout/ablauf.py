@@ -98,38 +98,53 @@ class Ablauf:
         rechts = profile[erg["rechts"]]
         seite = erg["spiegeln"]  # "rechts" | "links" | "keins"
 
-        # STANDARD: Luecke = wahre Schnittbreite aus den Original-Koordinaten (OrgX)
-        # der Profilnägel beider Profile; Fallback 20 cm, wenn keine Nägel mit OrgX.
+        # Wahre Gesamtbreite des montierten Profils = Abstand der Nägel A (links)
+        # und B (rechts) aus den Original-Koordinaten (OrgX). Jeder Nagel wird um
+        # sich selbst gespiegelt (Spiegelachse = eigene Nagel-Position), danach
+        # per Translation Nagel A auf x=0 und Nagel B auf x=breite_wahr gelegt.
+        # Fallback ohne Nagel-OrgX: bisherige 20-cm-Luecke.
         anker_links = naegel_anker(links)
         anker_rechts = naegel_anker(rechts)
+        breite_wahr = None
         if anker_links and anker_rechts:
-            luecke_m = abs(anker_rechts[0] - anker_links[0])
-            log(f"Wahre Schnittbreite aus Profilnaegeln (OrgX): {luecke_m:.3f} m")
-        else:
-            luecke_m = 0.20
-            log("Keine Profilnaegel mit OrgX in beiden Profilen - Fallback: Luecke 20 cm.")
-        # X=0 am linkesten Punkt des linken Profils.
-        xE = spiegelachse_standard(links, rechts, spiegeln_seite=seite, abstand_m=luecke_m / 2.0)
-        yE = links.ausdehnung().yMaximum()
-        if seite == "keins":
+            org_l, loc_l, buchstabe_l = anker_links
+            org_r, loc_r, buchstabe_r = anker_rechts
+            breite_wahr = abs(org_r - org_l)
+            if buchstabe_l and buchstabe_r and buchstabe_l > buchstabe_r:
+                log(f"ACHTUNG: Nagel {buchstabe_l} links und {buchstabe_r} rechts - "
+                    f"Regel 'alphabetisch frueherer Buchstabe = linker Nagel' verletzt.")
             spiegeln = {}
-            # rechts so verschieben, dass Luecke = luecke_m: rechts.left_t = links.right_t + luecke_m
-            dx_links = 0.0
-            dx_rechts = (links.ausdehnung().xMaximum() - rechts.ausdehnung().xMinimum()) + luecke_m
-            dx_total = 0.0
-        elif seite == "rechts":
-            spiegeln = {rechts.name: xE}
-            dx_links = dx_rechts = 0.0  # links 1:1 (X=0 am Profilanfang)
-            dx_total = 0.0
-        else:  # "links"
-            spiegeln = {links.name: xE}
-            # gespiegeltes links: X=0 an seiner linken Kante -> dx = rasterRechts(links) - 2*xE
-            dx_links = dx_rechts = _rand(links, rechts=True) - 2.0 * xE
-            dx_total = dx_links
+            if seite == "rechts":
+                spiegeln = {rechts.name: loc_r}
+            elif seite == "links":
+                spiegeln = {links.name: loc_l}
+            dx_links = -loc_l
+            dx_rechts = breite_wahr - loc_r
+            xE = None
+            log(
+                f"Wahre Gesamtbreite aus Profilnaegeln (OrgX): {breite_wahr:.3f} m; "
+                f"Nagel A (links) auf x=0, Nagel B (rechts) auf x={breite_wahr:.3f}; "
+                f"dx_links={dx_links:.3f} dx_rechts={dx_rechts:.3f}"
+            )
+        else:
+            log("Keine Profilnaegel mit OrgX in beiden Profilen - Fallback: Luecke 20 cm.")
+            xE = spiegelachse_standard(links, rechts, spiegeln_seite=seite, abstand_m=0.10)
+            if seite == "keins":
+                spiegeln = {}
+                dx_links = 0.0
+                dx_rechts = (links.ausdehnung().xMaximum() - rechts.ausdehnung().xMinimum()) + 0.20
+            elif seite == "rechts":
+                spiegeln = {rechts.name: xE}
+                dx_links = dx_rechts = 0.0
+            else:  # "links"
+                spiegeln = {links.name: xE}
+                dx_links = dx_rechts = _rand(links, rechts=True) - 2.0 * xE
+        yE = links.ausdehnung().yMaximum()
+
         log(
             f"Kreuzschnitt: links={daten['dateien'][erg['links']]} rechts={daten['dateien'][erg['rechts']]} "
             f"spiegeln={seite} x_E={xE} dx_links={dx_links:.3f} dx_rechts={dx_rechts:.3f} "
-            f"luecke={luecke_m:.3f} m raster_ueberspringen=True (kein eigenes Raster)"
+            f"raster_ueberspringen=True (kein eigenes Raster)"
         )
 
         zuordnungen = [(links, dx_links, 0.0), (rechts, dx_rechts, 0.0)]
@@ -148,7 +163,7 @@ class Ablauf:
             self.iface.mainWindow(),
             "ProfilTafellayout",
             f"Kreuzschnitt erstellt:\n{tafel_pfad}\n\n"
-            + (f"Spiegelachse x_E = {xE:.3f}, Luecke = {luecke_m * 100:.0f} cm.\n" if xE is not None else f"Kein Profil gespiegelt, Luecke = {luecke_m * 100:.0f} cm.\n")
-            + f"X = 0 am linken Profil ({daten['dateien'][erg['links']]})."
+            + (f"Nagel-Abstand (A links, B rechts) = wahre Breite {breite_wahr:.3f} m.\n" if breite_wahr is not None else "Kein Nagel-Anker - Fallback 20-cm-Luecke.\n")
+            + f"X = 0 am linken Nagel ({daten['dateien'][erg['links']]})."
             + (f"\nGespegelt: {', '.join(spiegeln)}" if spiegeln else "")
         )
