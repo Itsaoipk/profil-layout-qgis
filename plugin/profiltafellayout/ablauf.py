@@ -76,6 +76,7 @@ class Ablauf:
         from .dialog_kreuzschnitt import DialogKreuzschnitt
         from .tafel_logik import (
             ProfilQuelle, tafel_exportieren, spiegelachse_standard, _rand,
+            naegel_anker,
         )
 
         if len(daten["dateien"]) != 2:
@@ -120,6 +121,31 @@ class Ablauf:
             f"spiegeln={seite} x_E={xE} dx_links={dx_links:.3f} dx_rechts={dx_rechts:.3f} "
             f"raster_ueberspringen=True (kein eigenes Raster)"
         )
+
+        # Wahre Schnittbreite aus den Original-Koordinaten (OrgX) der Profilnägel:
+        # Nagel-zu-Nagel-Abstand im Layout = |OrgX_rechts - OrgX_links|.
+        # Fallback: pauschale 20-cm-Luecke (Standard), wenn ein Profil keine Nägel hat.
+        anker_links = naegel_anker(links)
+        anker_rechts = naegel_anker(rechts)
+        if anker_links and anker_rechts:
+            org_l, loc_l = anker_links
+            org_r, loc_r = anker_rechts
+            breite_wahr = abs(org_r - org_l)
+
+            def _layout_x(loc, dx, spiegel_x):
+                x = 2.0 * spiegel_x - loc if spiegel_x is not None else loc
+                return x + dx
+
+            x_l = _layout_x(loc_l, dx_links, spiegeln.get(links.name))
+            x_r = _layout_x(loc_r, dx_rechts, spiegeln.get(rechts.name))
+            korrektur = breite_wahr - (x_r - x_l)
+            dx_rechts += korrektur
+            log(
+                f"Wahre Schnittbreite aus Profilnaegeln (OrgX): {breite_wahr:.3f} m "
+                f"(statt pauschal 20 cm); dx_rechts += {korrektur:.3f}"
+            )
+        else:
+            log("Keine Profilnaegel mit OrgX in beiden Profilen - Fallback: Luecke 20 cm.")
 
         zuordnungen = [(links, dx_links, 0.0), (rechts, dx_rechts, 0.0)]
         # Kreuzschnitt: NIEMALS ein Quell-Koordinatenraster mitimportieren und

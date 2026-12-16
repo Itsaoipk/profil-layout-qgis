@@ -1149,6 +1149,39 @@ def _rand(profil, rechts=True):
     return v if v is not None else profil.ausdehnung().xMinimum()
 
 
+def naegel_anker(profil):
+    """Anker eines Profils aus seinem 'Profilnägel'-Layer: Mittelwert der
+    Original-Koordinaten (OrgX) und der lokalen Layout-x-Position der Nägel.
+    Rueckgabe (org_x, local_x) oder None, wenn kein Nagel mit OrgX gefunden."""
+    for layer in profil.vektor_layer:
+        if layer.name().lower() not in ("profilnägel", "profilnaegel"):
+            continue
+        idx = -1
+        for f in layer.fields():
+            if f.name().lower() == "orgx":
+                idx = layer.fields().indexOf(f.name())
+                break
+        if idx < 0:
+            continue
+        org_xs = []
+        local_xs = []
+        for feat in layer.getFeatures():
+            try:
+                org_xs.append(float(feat[idx]))
+            except (TypeError, ValueError):
+                continue
+            geom = feat.geometry()
+            if geom is not None and not geom.isEmpty():
+                local_xs.append(geom.asPoint().x())
+        if not org_xs or not local_xs:
+            continue
+        return (
+            sum(org_xs) / len(org_xs),
+            sum(local_xs) / len(local_xs)
+        )
+    return None
+
+
 def spiegelachse_standard(profil_links, profil_rechts=None, spiegeln_seite="rechts", abstand_m=0.10):
     """Standard-Spiegelachse im Kreuzschnitt. Rueckgabe x_E oder None (keins).
 
