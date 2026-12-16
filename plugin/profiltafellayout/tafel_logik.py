@@ -1151,28 +1151,33 @@ def _rand(profil, rechts=True):
 
 def naegel_anker(profil):
     """Anker eines Profils aus seinem 'Profilnägel'-Layer: Mittelwert der
-    Original-Koordinaten (OrgX), der lokalen Layout-x-Position und des
-    Nagel-Buchstabens. Rueckgabe (org_x, local_x, buchstabe) oder None,
-    wenn kein Nagel mit OrgX gefunden."""
+    Original-Koordinaten (OrgX/OrgY), der lokalen Layout-x-Position und des
+    Nagel-Buchstabens. Rueckgabe (org_x, org_y, local_x, buchstabe) oder
+    None, wenn kein Nagel mit OrgX/OrgY gefunden."""
     for layer in profil.vektor_layer:
         if layer.name().lower() not in ("profilnägel", "profilnaegel"):
             continue
         idx_orgx = -1
+        idx_orgy = -1
         idx_nagel = -1
         for f in layer.fields():
             klein = f.name().lower()
             if klein == "orgx":
                 idx_orgx = layer.fields().indexOf(f.name())
+            elif klein == "orgy":
+                idx_orgy = layer.fields().indexOf(f.name())
             elif klein == "nagel":
                 idx_nagel = layer.fields().indexOf(f.name())
-        if idx_orgx < 0:
+        if idx_orgx < 0 or idx_orgy < 0:
             continue
         org_xs = []
+        org_ys = []
         local_xs = []
         buchstaben = []
         for feat in layer.getFeatures():
             try:
                 org_xs.append(float(feat[idx_orgx]))
+                org_ys.append(float(feat[idx_orgy]))
             except (TypeError, ValueError):
                 continue
             geom = feat.geometry()
@@ -1185,6 +1190,7 @@ def naegel_anker(profil):
         buchstabe = min(buchstaben) if buchstaben else None
         return (
             sum(org_xs) / len(org_xs),
+            sum(org_ys) / len(org_ys),
             sum(local_xs) / len(local_xs),
             buchstabe
         )

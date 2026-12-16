@@ -1,5 +1,7 @@
 """Ablauf-Steuerung: Dialog 1 -> Modus-Dialog -> Engine."""
 
+import math
+
 from qgis.PyQt.QtWidgets import QMessageBox
 
 from .dialog_eingabe import DialogEingabe, MODUS_NEBENEINANDER, MODUS_KREUZSCHNITT
@@ -107,9 +109,10 @@ class Ablauf:
         anker_rechts = naegel_anker(rechts)
         breite_wahr = None
         if anker_links and anker_rechts:
-            org_l, loc_l, buchstabe_l = anker_links
-            org_r, loc_r, buchstabe_r = anker_rechts
-            breite_wahr = abs(org_r - org_l)
+            org_l_x, org_l_y, loc_l, buchstabe_l = anker_links
+            org_r_x, org_r_y, loc_r, buchstabe_r = anker_rechts
+            # wahre Breite = 2D-Abstand der Nagel-Anker aus den Original-Koordinaten
+            breite_wahr = math.hypot(org_r_x - org_l_x, org_r_y - org_l_y)
             if buchstabe_l and buchstabe_r and buchstabe_l > buchstabe_r:
                 log(f"ACHTUNG: Nagel {buchstabe_l} links und {buchstabe_r} rechts - "
                     f"Regel 'alphabetisch frueherer Buchstabe = linker Nagel' verletzt.")
@@ -122,7 +125,7 @@ class Ablauf:
             dx_rechts = breite_wahr - loc_r
             xE = None
             log(
-                f"Wahre Gesamtbreite aus Profilnaegeln (OrgX): {breite_wahr:.3f} m; "
+                f"Wahre Gesamtbreite aus Profilnaegeln (OrgX/OrgY, 2D): {breite_wahr:.3f} m; "
                 f"Nagel A (links) auf x=0, Nagel B (rechts) auf x={breite_wahr:.3f}; "
                 f"dx_links={dx_links:.3f} dx_rechts={dx_rechts:.3f}"
             )
