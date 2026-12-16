@@ -98,14 +98,24 @@ class Ablauf:
         rechts = profile[erg["rechts"]]
         seite = erg["spiegeln"]  # "rechts" | "links" | "keins"
 
-        # STANDARD: Luecke immer exakt 20 cm; X=0 am linkesten Punkt des linken Profils.
-        xE = spiegelachse_standard(links, rechts, spiegeln_seite=seite)
+        # STANDARD: Luecke = wahre Schnittbreite aus den Original-Koordinaten (OrgX)
+        # der Profilnägel beider Profile; Fallback 20 cm, wenn keine Nägel mit OrgX.
+        anker_links = naegel_anker(links)
+        anker_rechts = naegel_anker(rechts)
+        if anker_links and anker_rechts:
+            luecke_m = abs(anker_rechts[0] - anker_links[0])
+            log(f"Wahre Schnittbreite aus Profilnaegeln (OrgX): {luecke_m:.3f} m")
+        else:
+            luecke_m = 0.20
+            log("Keine Profilnaegel mit OrgX in beiden Profilen - Fallback: Luecke 20 cm.")
+        # X=0 am linkesten Punkt des linken Profils.
+        xE = spiegelachse_standard(links, rechts, spiegeln_seite=seite, abstand_m=luecke_m / 2.0)
         yE = links.ausdehnung().yMaximum()
         if seite == "keins":
             spiegeln = {}
-            # rechts so verschieben, dass Luecke 20 cm: rechts.left_t = links.right_t + 0.2
+            # rechts so verschieben, dass Luecke = luecke_m: rechts.left_t = links.right_t + luecke_m
             dx_links = 0.0
-            dx_rechts = (links.ausdehnung().xMaximum() - rechts.ausdehnung().xMinimum()) + 0.20
+            dx_rechts = (links.ausdehnung().xMaximum() - rechts.ausdehnung().xMinimum()) + luecke_m
             dx_total = 0.0
         elif seite == "rechts":
             spiegeln = {rechts.name: xE}
@@ -119,33 +129,8 @@ class Ablauf:
         log(
             f"Kreuzschnitt: links={daten['dateien'][erg['links']]} rechts={daten['dateien'][erg['rechts']]} "
             f"spiegeln={seite} x_E={xE} dx_links={dx_links:.3f} dx_rechts={dx_rechts:.3f} "
-            f"raster_ueberspringen=True (kein eigenes Raster)"
+            f"luecke={luecke_m:.3f} m raster_ueberspringen=True (kein eigenes Raster)"
         )
-
-        # Wahre Schnittbreite aus den Original-Koordinaten (OrgX) der Profilnägel:
-        # Nagel-zu-Nagel-Abstand im Layout = |OrgX_rechts - OrgX_links|.
-        # Fallback: pauschale 20-cm-Luecke (Standard), wenn ein Profil keine Nägel hat.
-        anker_links = naegel_anker(links)
-        anker_rechts = naegel_anker(rechts)
-        if anker_links and anker_rechts:
-            org_l, loc_l = anker_links
-            org_r, loc_r = anker_rechts
-            breite_wahr = abs(org_r - org_l)
-
-            def _layout_x(loc, dx, spiegel_x):
-                x = 2.0 * spiegel_x - loc if spiegel_x is not None else loc
-                return x + dx
-
-            x_l = _layout_x(loc_l, dx_links, spiegeln.get(links.name))
-            x_r = _layout_x(loc_r, dx_rechts, spiegeln.get(rechts.name))
-            korrektur = breite_wahr - (x_r - x_l)
-            dx_rechts += korrektur
-            log(
-                f"Wahre Schnittbreite aus Profilnaegeln (OrgX): {breite_wahr:.3f} m "
-                f"(statt pauschal 20 cm); dx_rechts += {korrektur:.3f}"
-            )
-        else:
-            log("Keine Profilnaegel mit OrgX in beiden Profilen - Fallback: Luecke 20 cm.")
 
         zuordnungen = [(links, dx_links, 0.0), (rechts, dx_rechts, 0.0)]
         # Kreuzschnitt: NIEMALS ein Quell-Koordinatenraster mitimportieren und
@@ -163,7 +148,7 @@ class Ablauf:
             self.iface.mainWindow(),
             "ProfilTafellayout",
             f"Kreuzschnitt erstellt:\n{tafel_pfad}\n\n"
-            + (f"Spiegelachse x_E = {xE:.3f}, Luecke = 20 cm.\n" if xE is not None else "Kein Profil gespiegelt, Luecke = 20 cm.\n")
+            + (f"Spiegelachse x_E = {xE:.3f}, Luecke = {luecke_m * 100:.0f} cm.\n" if xE is not None else f"Kein Profil gespiegelt, Luecke = {luecke_m * 100:.0f} cm.\n")
             + f"X = 0 am linken Profil ({daten['dateien'][erg['links']]})."
             + (f"\nGespegelt: {', '.join(spiegeln)}" if spiegeln else "")
         )
