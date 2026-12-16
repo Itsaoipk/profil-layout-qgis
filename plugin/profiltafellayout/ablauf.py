@@ -98,17 +98,8 @@ class Ablauf:
         rechts = profile[erg["rechts"]]
         seite = erg["spiegeln"]  # "rechts" | "links" | "keins"
 
-        # STANDARD: Luecke = wahre Schnittbreite aus den Original-Koordinaten (OrgX)
-        # der Profilnägel beider Profile; Fallback 20 cm, wenn keine Nägel mit OrgX.
-        anker_links = naegel_anker(links)
-        anker_rechts = naegel_anker(rechts)
-        if anker_links and anker_rechts:
-            luecke_m = abs(anker_rechts[0] - anker_links[0])
-            log(f"Wahre Schnittbreite aus Profilnaegeln (OrgX): {luecke_m:.3f} m")
-        else:
-            luecke_m = 0.20
-            log("Keine Profilnaegel mit OrgX in beiden Profilen - Fallback: Luecke 20 cm.")
-        # X=0 am linkesten Punkt des linken Profils.
+        # STANDARD: Luecke 20 cm; X=0 am linkesten Punkt des linken Profils.
+        luecke_m = 0.20
         xE = spiegelachse_standard(links, rechts, spiegeln_seite=seite, abstand_m=luecke_m / 2.0)
         yE = links.ausdehnung().yMaximum()
         if seite == "keins":
@@ -126,10 +117,41 @@ class Ablauf:
             # gespiegeltes links: X=0 an seiner linken Kante -> dx = rasterRechts(links) - 2*xE
             dx_links = dx_rechts = _rand(links, rechts=True) - 2.0 * xE
             dx_total = dx_links
+
+        # Wahre Gesamtbreite des montierten Profils = Abstand der Nägel A (links)
+        # und B (rechts) aus den Original-Koordinaten (OrgX). Nagel-zu-Nagel-Abstand
+        # im Layout wird exakt auf diesen Wert korrigiert (Regel: alphabetisch
+        # frueherer Buchstabe = linker Nagel).
+        anker_links = naegel_anker(links)
+        anker_rechts = naegel_anker(rechts)
+        breite_wahr = None
+        if anker_links and anker_rechts:
+            org_l, loc_l, buchstabe_l = anker_links
+            org_r, loc_r, buchstabe_r = anker_rechts
+            breite_wahr = abs(org_r - org_l)
+            if buchstabe_l and buchstabe_r and buchstabe_l > buchstabe_r:
+                log(f"ACHTUNG: Nagel {buchstabe_l} links und {buchstabe_r} rechts - "
+                    f"Regel 'alphabetisch frueherer Buchstabe = linker Nagel' verletzt.")
+
+            def _layout_x(loc, dx, spiegel_x):
+                x = 2.0 * spiegel_x - loc if spiegel_x is not None else loc
+                return x + dx
+
+            x_l = _layout_x(loc_l, dx_links, spiegeln.get(links.name))
+            x_r = _layout_x(loc_r, dx_rechts, spiegeln.get(rechts.name))
+            korrektur = breite_wahr - (x_r - x_l)
+            dx_rechts += korrektur
+            log(
+                f"Wahre Gesamtbreite aus Profilnaegeln (OrgX): {breite_wahr:.3f} m; "
+                f"Nagel-zu-Nagel korrigiert um {korrektur:+.3f} m"
+            )
+        else:
+            log("Keine Profilnaegel mit OrgX in beiden Profilen - Fallback: Luecke 20 cm.")
+
         log(
             f"Kreuzschnitt: links={daten['dateien'][erg['links']]} rechts={daten['dateien'][erg['rechts']]} "
             f"spiegeln={seite} x_E={xE} dx_links={dx_links:.3f} dx_rechts={dx_rechts:.3f} "
-            f"luecke={luecke_m:.3f} m raster_ueberspringen=True (kein eigenes Raster)"
+            f"raster_ueberspringen=True (kein eigenes Raster)"
         )
 
         zuordnungen = [(links, dx_links, 0.0), (rechts, dx_rechts, 0.0)]
@@ -148,7 +170,8 @@ class Ablauf:
             self.iface.mainWindow(),
             "ProfilTafellayout",
             f"Kreuzschnitt erstellt:\n{tafel_pfad}\n\n"
-            + (f"Spiegelachse x_E = {xE:.3f}, Luecke = {luecke_m * 100:.0f} cm.\n" if xE is not None else f"Kein Profil gespiegelt, Luecke = {luecke_m * 100:.0f} cm.\n")
+            + (f"Spiegelachse x_E = {xE:.3f}, Basis-Luecke = 20 cm.\n" if xE is not None else "Kein Profil gespiegelt, Basis-Luecke = 20 cm.\n")
+            + (f"Nagel-Abstand (A links, B rechts) korrigiert auf wahre Breite {breite_wahr:.3f} m.\n" if breite_wahr is not None else "Kein Nagel-Anker - nur 20-cm-Luecke.\n")
             + f"X = 0 am linken Profil ({daten['dateien'][erg['links']]})."
             + (f"\nGespegelt: {', '.join(spiegeln)}" if spiegeln else "")
         )
