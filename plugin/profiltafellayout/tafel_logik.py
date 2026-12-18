@@ -1155,7 +1155,9 @@ def naegel_anker(profil):
     Nagel-Buchstabens. Rueckgabe (org_x, org_y, local_x, buchstabe) oder
     None, wenn kein Nagel mit OrgX/OrgY gefunden."""
     for layer in profil.vektor_layer:
-        if layer.name().lower() not in ("profilnägel", "profilnaegel"):
+        # auch umbenannte Layer wie "PR_3_AB_Profilnägel" / "MickyMaus__Profilnägel"
+        name_klein = layer.name().lower()
+        if not (name_klein.endswith("profilnägel") or name_klein.endswith("profilnaegel")):
             continue
         idx_orgx = -1
         idx_orgy = -1
