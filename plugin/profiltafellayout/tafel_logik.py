@@ -431,7 +431,12 @@ class ProfilQuelle:
                     "Vermischung unterschiedlicher Koordinatensysteme."
                 )
         else:
-            log(f"  WARNUNG: CRS von Layer '{layer.name()}' nicht gueltig/ermittelbar - bitte manuell pruefen.")
+            raise Exception(
+                f"CRS-Fehler: CRS von Layer '{layer.name()}' im Profil '{self.name}' "
+                f"ist ungueltig oder nicht ermittelbar. Erwartet {EPSG}; "
+                f"Import und Export abgebrochen, damit kein unbekanntes CRS "
+                f"als {EPSG} ausgegeben wird."
+            )
 
     def _laden(self):
         home = None
