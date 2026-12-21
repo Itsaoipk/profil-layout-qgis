@@ -746,6 +746,23 @@ _FARBINTERP = {
 }
 
 
+def _source_filename_xml(ziel_vrt, quelle_abs):
+    """<SourceFilename> mit relativem Pfad, wenn moeglich.
+
+    relativeToVRT="1" + os.path.relpath, damit die VRT beim Verschieben des
+    ganzen Ordnerbaums weiter funktioniert. Fallback auf absolut
+    (relativeToVRT="0"), wenn relpath nicht moeglich ist (z. B. anderes
+    Laufwerk unter Windows -> ValueError).
+    """
+    quelle_abs = os.path.abspath(quelle_abs)
+    ziel_dir = os.path.dirname(os.path.abspath(ziel_vrt))
+    try:
+        rel = os.path.relpath(quelle_abs, ziel_dir)
+        return f'<SourceFilename relativeToVRT="1">{escape(rel)}</SourceFilename>'
+    except ValueError:
+        return f'<SourceFilename relativeToVRT="0">{escape(quelle_abs)}</SourceFilename>'
+
+
 def vrt_schreiben(ziel_vrt, raster_info, gt_neu, src_rect=None):
     """Schreibt NEUE VRT-XML (nur fuer Nicht-VRT-Quellen). gt_neu = vollstaendige
     6-Werte-GeoTransform (bereits vom Aufrufer verschoben/gespiegelt, inkl.
@@ -762,7 +779,7 @@ def vrt_schreiben(ziel_vrt, raster_info, gt_neu, src_rect=None):
         f"  <SRS>{EPSG}</SRS>",
         f"  <GeoTransform>{gt}</GeoTransform>",
     ]
-    quelle = escape(raster_info["pfad"])
+    quelle = _source_filename_xml(ziel_vrt, raster_info["pfad"])
     for i, band in enumerate(raster_info["baender"], start=1):
         interp = _FARBINTERP.get(band["farbinterp"], "Undefined")
         teile.append(
@@ -770,9 +787,7 @@ def vrt_schreiben(ziel_vrt, raster_info, gt_neu, src_rect=None):
         )
         teile.append(f"    <ColorInterp>{interp}</ColorInterp>")
         teile.append("    <SimpleSource>")
-        teile.append(
-            f'      <SourceFilename relativeToVRT="0">{quelle}</SourceFilename>'
-        )
+        teile.append(f"      {quelle}")
         teile.append(f"      <SourceBand>{i}</SourceBand>")
         teile.append(
             f'      <SrcRect xOff="{xoff}" yOff="{yoff}" xSize="{w}" ySize="{h}"/>'
@@ -826,8 +841,10 @@ def vrt_aus_roh_schreiben(ziel_vrt, roh_vrt, gt_neu):
     def _absolut(m):
         rel = m.group(2)
         if m.group(1) == "1" or m.group(1) == "":
-            return f'<SourceFilename relativeToVRT="0">{os.path.abspath(os.path.join(roh_dir, rel))}</SourceFilename>'
-        return m.group(0)
+            quelle_abs = os.path.abspath(os.path.join(roh_dir, rel))
+        else:
+            quelle_abs = rel
+        return _source_filename_xml(ziel_vrt, quelle_abs)
 
     xml_neu = re.sub(
         r'<SourceFilename relativeToVRT="([01])">([^<]+)</SourceFilename>', _absolut, xml_neu
