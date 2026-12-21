@@ -1,11 +1,31 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
-  <!-- Layout nach Vorlage: orange Fuellung (Rand versehentlich entfernt),
-       weisse Leiste + Schale oben, LAY-Schriftzug unten -->
-  <rect x="2" y="2" width="60" height="60" rx="12" fill="#E05A1B"/>
-  <!-- weisse Leiste oben -->
-  <rect x="7" y="11" width="50" height="6" fill="#ffffff"/>
-  <!-- weisse Schale (flache Seite oben an der Leiste, gewoelbt nach unten) -->
-  <path d="M18 17 A 14 14 0 0 0 46 17 Z" fill="#ffffff"/>
-  <!-- LAY unten -->
-  <text x="32" y="49" font-family="Arial, sans-serif" font-size="17" font-weight="bold" letter-spacing="2" fill="#ffffff" text-anchor="middle">LAY</text>
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" version="1.1" viewBox="0 0 64 64">
+  <defs>
+    <style>
+      .cls-1 {
+        fill: #e05a1b;
+      }
+
+      .cls-2, .cls-3 {
+        fill: #fff;
+      }
+
+      .cls-3 {
+        font-family: Arial-BoldMT, Arial;
+        font-size: 23px;
+        font-weight: 700;
+        isolation: isolate;
+        letter-spacing: .1em;
+      }
+    </style>
+  </defs>
+  <!-- Generator: Adobe Illustrator 28.7.1, SVG Export Plug-In . SVG Version: 1.2.0 Build 142)  -->
+  <g>
+    <g id="Ebene_1">
+      <rect class="cls-1" x="2" y="2" width="60" height="60" rx="12" ry="12"/>
+      <rect class="cls-2" x="1.3" y="12" width="61.3" height="6"/>
+      <path class="cls-2" d="M16.2,18c0,9.8,7.1,17.7,15.8,17.7s15.8-7.9,15.8-17.7h-31.6Z"/>
+      <text class="cls-3" transform="translate(8 55.5)"><tspan x="0" y="0">LAY</tspan></text>
+    </g>
+  </g>
 </svg>
