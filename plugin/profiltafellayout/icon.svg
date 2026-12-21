@@ -1,8 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
-  <!-- Layout nach Vorlage: olivgruener Rand, orange Fuellung,
+  <!-- Layout nach Vorlage: orange Fuellung (Rand versehentlich entfernt),
        weisse Leiste + Schale oben, LAY-Schriftzug unten -->
   <rect x="2" y="2" width="60" height="60" rx="12" fill="#E05A1B"/>
-  <rect x="2" y="2" width="60" height="60" rx="12" fill="none" stroke="#7A8B3C" stroke-width="2.5"/>
   <!-- weisse Leiste oben -->
   <rect x="7" y="11" width="50" height="6" fill="#ffffff"/>
   <!-- weisse Schale (flache Seite oben an der Leiste, gewoelbt nach unten) -->
