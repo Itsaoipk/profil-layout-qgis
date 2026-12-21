@@ -17,6 +17,7 @@ Ablauf:
 import os
 import traceback
 
+from qgis.PyQt.QtWidgets import QToolBar
 from qgis.PyQt.QtWidgets import QAction, QMessageBox
 from qgis.PyQt.QtGui import QIcon
 
@@ -67,7 +68,12 @@ class ProfilTafellayoutPlugin:
             self.aktion
         )
 
-        self.iface.addToolBarIcon(self.aktion)
+        # gemeinsame Profil-Workflow-Toolbar (alle Profil-Plugins in einer Reihe)
+        tb = self.iface.mainWindow().findChild(QToolBar, "ProfilWorkflowToolBar")
+        if tb is None:
+            tb = self.iface.mainWindow().addToolBar("Profil-Workflow")
+            tb.setObjectName("ProfilWorkflowToolBar")
+        tb.addAction(self.aktion)
 
     def unload(self):
         """Entfernt Menüeintrag und Toolbar-Symbol."""
@@ -79,9 +85,9 @@ class ProfilTafellayoutPlugin:
                 self.aktion
             )
 
-            self.iface.removeToolBarIcon(
-                self.aktion
-            )
+            tb = self.iface.mainWindow().findChild(QToolBar, "ProfilWorkflowToolBar")
+            if tb is not None:
+                tb.removeAction(self.aktion)
 
             try:
                 self.aktion.triggered.disconnect(self.starten)
